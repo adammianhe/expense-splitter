@@ -9,7 +9,16 @@ import ItemsEditor from "./ItemsEditor"
 import SharePickerModal from "./SharePickerModal"
 import ReceiptManager from "./ReceiptManager"
 import PaymentMethodsManager from "./PaymentMethodsManager"
-import { Link2, Pencil, Banknote, Bell, Lock, AlertTriangle, Camera, Share2, Plus, X, Check } from "lucide-react"
+import ItemClaimCard from "./ItemClaimCard"
+import {
+  AssignmentRow,
+  canMarkAsPaid,
+  getShareGroups,
+  maxShareableQty,
+  soloUnitsConsumedByShare,
+} from "@/lib/billing"
+import { SessionSummary } from "@/hooks/useSessionBills"
+import { Link2, Banknote, Bell, Check, PartyPopper } from "lucide-react"
 import Spinner from "@/components/ui/Spinner"
 import posthog from "posthog-js"
 
@@ -27,18 +36,11 @@ onDeleteReceipt: (receipt: import("@/types").Receipt) => Promise<void>
   bills: ParticipantBill[]
   items: Item[]
   soloQty: Map<string, number>
-  allAssignments: any[]
-  summary: {
-    totalBill: number
-    itemsSubtotal: number
-    chargeLines: import("@/lib/utils").ChargeLine[]
-    totalCollected: number
-    totalPending: number
-    totalOutstanding: number
-  }
+  allAssignments: AssignmentRow[]
+  summary: SessionSummary
   lockedItemIds: Set<string>
   isItemLocked: (itemId: string) => boolean
-  canDeleteParticipant: (participantId: string, allAssignments: any[]) => boolean
+  canDeleteParticipant: (participantId: string, allAssignments: AssignmentRow[]) => boolean
   onAddItem: (name: string, price: number, quantity: number) => Promise<void>
   onUpdateItem: (itemId: string, name: string, price: number, quantity: number) => Promise<void>
   onDeleteItem: (itemId: string) => Promise<void>
@@ -46,7 +48,12 @@ onDeleteReceipt: (receipt: import("@/types").Receipt) => Promise<void>
   onDeleteParticipant: (participantId: string) => Promise<void>
   onIncrementItem: (itemId: string) => void
   onDecrementItem: (itemId: string) => void
-  onCreateShare: (itemId: string, quantity: number, taggedIds: string[]) => Promise<void>
+  onCreateShare: (
+    itemId: string,
+    quantity: number,
+    taggedIds: string[],
+    takeFromSolo?: number
+  ) => Promise<void>
   onConfirmShare: (shareGroupId: string) => Promise<void>
   onRejectShare: (shareGroupId: string) => Promise<void>
   onRemoveShare: (shareGroupId: string) => Promise<void>
@@ -127,101 +134,15 @@ export default function OwnerDashboard({
 
   const allParticipants = bills.map((b) => b.participant)
 
-  // ============================================
-  // SHARE GROUP HELPERS
-  // ============================================
-
-  const getItemShareGroups = (itemId: string) => {
-    const groupIds = new Set(
-      allAssignments
-        .filter((a) => a.item_id === itemId && a.share_group_id !== null)
-        .map((a) => a.share_group_id)
-    )
-
-    return Array.from(groupIds).map((groupId) => {
-      const members = allAssignments.filter((a) => a.share_group_id === groupId)
-      const quantity = Number(members[0]?.quantity || 0)
-      const initiatorId = members[0]?.assigned_by_participant_id
-      const allConfirmed = members.every((m) => m.status === "confirmed")
-      const myMembership = members.find((m) => m.participant_id === participant.id)
-
-      return {
-        groupId: groupId as string,
-        quantity,
-        initiatorId,
-        members: members.map((m) => {
-          const p = allParticipants.find((pp) => pp.id === m.participant_id)
-          return {
-            id: m.participant_id,
-            name: p?.name || "Unknown",
-            status: m.status as "pending" | "confirmed" | "rejected",
-            isInitiator: m.participant_id === initiatorId,
-          }
-        }),
-        allConfirmed,
-        myStatus: myMembership?.status,
-        isMine: !!myMembership,
-        isInitiator: initiatorId === participant.id,
-        isPaid: paidShareGroupIds.has(groupId as string),
-      }
-    })
-  }
-
-  const getTotalClaimed = (itemId: string): number => {
-    const solo = allAssignments
-      .filter(
-        (a) =>
-          a.item_id === itemId &&
-          a.share_group_id === null &&
-          a.status === "confirmed"
-      )
-      .reduce((s, a) => s + Number(a.quantity), 0)
-
-    const shareGroupIds = new Set(
-      allAssignments
-        .filter((a) => a.item_id === itemId && a.share_group_id !== null)
-        .map((a) => a.share_group_id)
-    )
-
-    // Pending shares reserve capacity: count any group with an active (pending
-    // or confirmed) member. Only a fully-rejected group frees the quantity up.
-    let shareTotal = 0
-    for (const groupId of shareGroupIds) {
-      const members = allAssignments.filter((a) => a.share_group_id === groupId)
-      const anyActive = members.some((m) => m.status !== "rejected")
-      if (anyActive) shareTotal += Number(members[0].quantity)
-    }
-
-    return solo + shareTotal
-  }
-
-  // Calculate owner's share of an item (solo + confirmed shares)
-  const calculateMyItemShare = (item: Item): number => {
-    let total = 0
-    const solo = mySolo(item.id)
-    if (solo > 0) total += solo * Number(item.price)
-
-    const shares = getItemShareGroups(item.id).filter(
-      (g) => g.isMine && g.allConfirmed
-    )
-    for (const g of shares) {
-      total += (g.quantity * Number(item.price)) / g.members.length
-    }
-    return total
-  }
-
-  // ============================================
-  // PAYMENT CALCULATION (delta model — see useSessionBills)
-  // ============================================
-
   const itemsWithMyPendingShares = new Set(
-    items
-      .filter((item) =>
-        getItemShareGroups(item.id).some(
-          (g) => g.isMine && !g.allConfirmed
-        )
+    getShareGroups(allAssignments)
+      .filter(
+        (g) =>
+          !g.allConfirmed &&
+          !g.anyRejected &&
+          g.members.some((m) => m.participantId === participant.id)
       )
-      .map((i) => i.id)
+      .map((g) => g.itemId)
   )
 
   const newTotalToConfirm = myBill?.unpaidTotal || 0
@@ -262,9 +183,18 @@ export default function OwnerDashboard({
     }
   }
 
+  const shareLimits = shareItem
+    ? maxShareableQty(allAssignments, shareItem, participant.id, myPaidQty(shareItem.id))
+    : null
+
   const handleCreateShare = async (quantity: number, taggedIds: string[]) => {
-    if (!shareItem) return
-    await onCreateShare(shareItem.id, quantity, taggedIds)
+    if (!shareItem || !shareLimits) return
+    const takeFromSolo = soloUnitsConsumedByShare(
+      quantity,
+      shareLimits.fromRemaining,
+      shareLimits.fromSolo
+    )
+    await onCreateShare(shareItem.id, quantity, taggedIds, takeFromSolo)
   }
 
   const handleShare = async () => {
@@ -454,6 +384,12 @@ export default function OwnerDashboard({
     if (pendingAmount > 0 && amountOwed === 0) {
       return { text: "⏳ Waiting for verification", color: "bg-yellow-100 text-yellow-800" }
     }
+    if (pendingAmount > 0) {
+      return {
+        text: `⏳ Verifying, RM ${amountOwed.toFixed(2)} still owed`,
+        color: "bg-yellow-100 text-yellow-800",
+      }
+    }
     if (verifiedAmount > 0 && pendingAmount === 0 && amountOwed === 0) {
       return { text: "✅ Paid in full", color: "bg-green-100 text-green-800" }
     }
@@ -509,6 +445,18 @@ export default function OwnerDashboard({
   )}
 </Button>
 
+        {summary.settled && (
+          <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center gap-3">
+            <PartyPopper size={20} className="text-green-700 flex-shrink-0" />
+            <div>
+              <div className="text-green-800 font-semibold text-sm">All settled</div>
+              <div className="text-green-700 text-xs">
+                Every item is claimed and every payment is verified.
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* COLLECTION SUMMARY */}
         <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
           <div className="text-xs text-gray-500 font-medium uppercase">
@@ -550,6 +498,14 @@ export default function OwnerDashboard({
                 RM {summary.totalPending.toFixed(2)}
               </span>
             </div>
+            {summary.unclaimedTotal > 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-500">Not ticked by anyone yet</span>
+                <span className="font-medium text-gray-500">
+                  RM {summary.unclaimedTotal.toFixed(2)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between text-sm border-t border-gray-100 pt-2">
               <span className="text-red-700">❌ Outstanding</span>
               <span className="font-bold text-red-700">
@@ -586,198 +542,29 @@ export default function OwnerDashboard({
           </div>
 
           <div className="space-y-2">
-            {items.map((item) => {
-              const mine = mySolo(item.id)
-              const paid = myPaidQty(item.id)
-              const totalClaimed = getTotalClaimed(item.id)
-              const remaining = item.quantity - totalClaimed
-              const lockedByOthers =
-                lockedItemIds.has(item.id) && mine === 0
-              const isFullyClaimed = totalClaimed >= item.quantity
-
-              const canDecrement = mine > paid && !lockedByOthers
-              const canIncrement = !lockedByOthers && !isFullyClaimed
-
-              const myShare = calculateMyItemShare(item)
-              const shareGroups = getItemShareGroups(item.id)
-
-              const otherSolosNames = allAssignments
-                .filter(
-                  (a) =>
-                    a.item_id === item.id &&
-                    a.share_group_id === null &&
-                    a.status !== "rejected" &&
-                    a.participant_id !== participant.id
-                )
-                .map((a) => {
-                  const p = allParticipants.find((pp) => pp.id === a.participant_id)
-                  return p?.name
-                })
-                .filter(Boolean) as string[]
-
-              const isTicked = mine > 0 || myShare > 0
-
-              return (
-                <div
-                  key={item.id}
-                  className={`p-3 rounded-lg border transition ${
-                    isTicked
-                      ? "bg-black text-white border-black"
-                      : "bg-gray-50 border-gray-200"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium text-sm">
-                        {item.name}
-                        {item.quantity > 1 && (
-                          <span className={`ml-1 text-xs ${isTicked ? "text-gray-300" : "text-gray-500"}`}>
-                            (qty: {item.quantity})
-                          </span>
-                        )}
-                      </div>
-                      <div className={`text-xs mt-0.5 ${isTicked ? "text-gray-300" : "text-gray-500"}`}>
-                        RM {Number(item.price).toFixed(2)} each
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <button
-                        onClick={() => onDecrementItem(item.id)}
-                        disabled={!canDecrement}
-                        className={`w-7 h-7 rounded-full font-bold text-base flex items-center justify-center transition ${
-                          isTicked
-                            ? "bg-white/20 text-white disabled:opacity-30"
-                            : "bg-gray-200 text-gray-700 disabled:opacity-30"
-                        }`}
-                      >
-                        −
-                      </button>
-                      <span className="font-bold text-base w-5 text-center">{mine}</span>
-                      <button
-                        onClick={() => onIncrementItem(item.id)}
-                        disabled={!canIncrement}
-                        className={`w-7 h-7 rounded-full font-bold text-base flex items-center justify-center transition ${
-                          isTicked
-                            ? "bg-white/20 text-white disabled:opacity-30"
-                            : "bg-gray-200 text-gray-700 disabled:opacity-30"
-                        }`}
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className={`text-xs mt-2 ${isTicked ? "text-gray-300" : "text-gray-500"}`}>
-                    {myShare > 0 && <span>Your share: RM {myShare.toFixed(2)}</span>}
-                    {otherSolosNames.length > 0 && (
-                      <span>
-                        {myShare > 0 ? " • " : ""}
-                        {otherSolosNames.join(", ")} claimed
-                      </span>
-                    )}
-                    {item.quantity > 1 && (
-                      <>
-                        {remaining > 0 && (
-                          <>
-                            {(myShare > 0 || otherSolosNames.length > 0) && <span> • </span>}
-                            <span>{remaining} left</span>
-                          </>
-                        )}
-                        {remaining < 0 && (
-                          <>
-                            {(myShare > 0 || otherSolosNames.length > 0) && <span> • </span>}
-                            <span className="text-yellow-400">over by {Math.abs(remaining)}</span>
-                          </>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {paid > 0 && (
-                    <div className={`text-xs mt-1 font-medium ${isTicked ? "text-green-300" : "text-green-600"}`}>
-                      ✓ Confirmed for {paid} of {mine}
-                    </div>
-                  )}
-
-                  {/* Shares display */}
-                  {shareGroups.length > 0 && (
-                    <div className={`mt-3 pt-3 border-t space-y-2 ${isTicked ? "border-white/20" : "border-gray-200"}`}>
-                      {shareGroups.map((g) => {
-                        const memberNames = g.members.map((m) => m.name).join(", ")
-                        const status = g.isPaid
-                          ? "✓ Confirmed/Paid"
-                          : g.allConfirmed
-                          ? "✓ Confirmed"
-                          : g.members.some((m) => m.status === "rejected")
-                          ? "❌ Rejected"
-                          : "⏳ Pending"
-
-                        return (
-                          <div
-                            key={g.groupId}
-                            className={`text-xs p-2 rounded ${
-                              isTicked ? "bg-white/10" : "bg-gray-50"
-                            }`}
-                          >
-                            <div className={`flex items-center justify-between gap-2 ${isTicked ? "text-gray-200" : "text-gray-700"}`}>
-                              <span>
-                                Share: {g.quantity} × with {memberNames}
-                              </span>
-                              <span className="font-medium">{status}</span>
-                            </div>
-
-                            {g.isMine && g.myStatus === "pending" && !g.isInitiator && (
-                              <div className="flex gap-2 mt-2">
-                                <button
-                                  onClick={() => onConfirmShare(g.groupId)}
-                                  className="flex-1 bg-green-600 text-white text-xs py-1.5 rounded hover:bg-green-700"
-                                >
-                                  ✓ Accept
-                                </button>
-                                <button
-                                  onClick={() => onRejectShare(g.groupId)}
-                                  className="flex-1 bg-red-600 text-white text-xs py-1.5 rounded hover:bg-red-700"
-                                >
-                                  ✗ Reject
-                                </button>
-                              </div>
-                            )}
-
-                            {g.isInitiator && !g.allConfirmed && !g.isPaid && (
-                              <button
-                                onClick={() => {
-                                  if (confirm("Remove this share?")) onRemoveShare(g.groupId)
-                                }}
-                                className={`text-xs mt-1 underline ${isTicked ? "text-red-300" : "text-red-600"}`}
-                              >
-                                Cancel share
-                              </button>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  {!lockedByOthers && (
-                    <button
-                      onClick={() => setShareItem(item)}
-                      className={`mt-2 text-xs font-medium ${isTicked ? "text-blue-300" : "text-blue-600"} hover:underline`}
-                    >
-                      + Add share
-                    </button>
-                  )}
-
-                  {lockedByOthers && (
-  <div className="text-xs mt-1 text-gray-400 font-medium flex items-center gap-1">
-    <Lock size={12} />
-    Fully claimed by others
-  </div>
-)}
-                </div>
-              )
-            })}
+            {items.map((item) => (
+              <ItemClaimCard
+                key={item.id}
+                item={item}
+                me={participant}
+                participants={allParticipants}
+                assignments={allAssignments}
+                mySolo={mySolo(item.id)}
+                myPaidQty={myPaidQty(item.id)}
+                paidShareGroupIds={paidShareGroupIds}
+                lockedForNew={lockedItemIds.has(item.id)}
+                pendingVerification={false}
+                variant="owner"
+                onIncrement={() => onIncrementItem(item.id)}
+                onDecrement={() => onDecrementItem(item.id)}
+                onConfirmShare={(gid) => onConfirmShare(gid)}
+                onRejectShare={(gid) => onRejectShare(gid)}
+                onRemoveShare={(gid) => {
+                  if (confirm("Remove this share?")) onRemoveShare(gid)
+                }}
+                onOpenShare={() => setShareItem(item)}
+              />
+            ))}
           </div>
 
           {/* Pending shares warning */}
@@ -960,33 +747,33 @@ export default function OwnerDashboard({
                         return (
                           <div
                             key={pay.id}
-                            className="flex items-center justify-between gap-2 text-xs"
+                            className={`text-xs flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 ${
+                              pay.status === "cancelled" ? "text-gray-400 italic" : "text-gray-600"
+                            }`}
                           >
-                            <span
-                              className={`flex-1 min-w-0 truncate ${
-                                pay.status === "cancelled"
-                                  ? "text-gray-400 italic"
-                                  : "text-gray-600"
-                              }`}
-                            >
-                              {rowStatus.icon} RM {Number(pay.amount_paid).toFixed(2)} ·{" "}
-                              {rowStatus.label} · {pay.method || "—"} ·{" "}
-                              {formatRelativeDate(pay.created_at)}
-                            </span>
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1 min-w-0">
+                              <span className="font-medium">
+                                {rowStatus.icon} RM {Number(pay.amount_paid).toFixed(2)} · {rowStatus.label} ·{" "}
+                                {pay.method || "-"}
+                              </span>
+                              <span className="text-gray-400 sm:before:content-['·_']">
+                                {formatRelativeDate(pay.created_at)}
+                              </span>
+                            </div>
                             <div className="flex gap-1 flex-shrink-0">
                               {pay.status === "claimed" && (
                                 <>
                                   <button
                                     onClick={() => handleVerify(pay.id, bill.participant.id)}
                                     disabled={isProcessing}
-                                    className="px-2 py-1 rounded bg-green-600 text-white text-xs disabled:opacity-50"
+                                    className="px-3 py-1 rounded bg-green-600 text-white text-xs disabled:opacity-50"
                                   >
                                     Verify
                                   </button>
                                   <button
                                     onClick={() => handleReject(pay.id)}
                                     disabled={isProcessing}
-                                    className="px-2 py-1 rounded bg-red-600 text-white text-xs disabled:opacity-50"
+                                    className="px-3 py-1 rounded bg-red-600 text-white text-xs disabled:opacity-50"
                                   >
                                     Reject
                                   </button>
@@ -996,7 +783,7 @@ export default function OwnerDashboard({
                                 <button
                                   onClick={() => handleUnverify(pay.id)}
                                   disabled={isProcessing}
-                                  className="px-2 py-1 rounded bg-gray-200 text-gray-700 text-xs disabled:opacity-50"
+                                  className="px-3 py-1 rounded bg-gray-200 text-gray-700 text-xs disabled:opacity-50"
                                 >
                                   Unverify
                                 </button>
@@ -1008,8 +795,9 @@ export default function OwnerDashboard({
                     </div>
                   )}
 
-                  {!isOwner && bill.amountOwed > 0 && (
+                  {!isOwner && bill.unpaidTotal > 0 && (
                     <div className="flex gap-2 pt-2 border-t border-gray-100">
+                      {canMarkAsPaid(bill.raw) && (
                       <Button
   variant="secondary"
   onClick={() => handleMarkAsCash(bill)}
@@ -1021,10 +809,11 @@ export default function OwnerDashboard({
     Mark as Paid
   </span>
 </Button>
+                      )}
                       <Button
   variant="ghost"
   onClick={() =>
-    handleNudge(bill.participant.name, bill.amountOwed)
+    handleNudge(bill.participant.name, bill.unpaidTotal)
   }
   className="flex-1 text-xs py-2"
 >
@@ -1047,6 +836,8 @@ export default function OwnerDashboard({
           item={shareItem}
           currentParticipantId={participant.id}
           participants={allParticipants}
+          maxQty={shareLimits?.max ?? 0}
+          fromSolo={shareLimits?.fromSolo ?? 0}
           onConfirm={handleCreateShare}
           onClose={() => setShareItem(null)}
         />

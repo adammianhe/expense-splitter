@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/useToast"
 import { useChangeNotifications } from "@/hooks/useChangeNotifications"
 import { getParticipantId, clearParticipantId } from "@/lib/utils"
 import { updateLastVisited } from "@/lib/sessionHistory"
+import { computeLockedItemIds } from "@/lib/billing"
 import NamePicker from "./_components/NamePicker"
 import ItemTicker from "./_components/ItemTicker"
 import OwnerDashboard from "./_components/OwnerDashboard"
@@ -58,6 +59,7 @@ const {
   allAssignments,
   incrementSolo,
   decrementSolo,
+  setSoloItemQty,
   createShare,
   confirmShare,
   rejectShare,
@@ -85,64 +87,11 @@ const {
 
   const editor = useSessionEditor(sessionId, payments, reload)
 
-// Items locked from new tickers
-// Lock only if: (a) non-owner paid AND (b) item is fully claimed (no room left)
-const lockedItemIds = new Set<string>()
-if (data) {
-  const ownerIds = new Set(
-    data.participants.filter((p) => p.is_owner).map((p) => p.id)
-  )
-
-  // Build map of item_id → total claimed quantity (solo + confirmed shares)
-  const claimedPerItem = new Map<string, number>()
-  data.items.forEach((item) => {
-    let solo = 0
-    let shareTotal = 0
-
-    // Solo confirmed
-    allAssignments
-      .filter(
-        (a) =>
-          a.item_id === item.id &&
-          a.share_group_id === null &&
-          a.status === "confirmed"
-      )
-      .forEach((a) => {
-        solo += Number(a.quantity) || 0
-      })
-
-    // Pending shares reserve capacity too: count any share group that still
-    // has an active (pending or confirmed) member. Only a fully-rejected group
-    // frees the quantity back up for others to claim.
-    const shareGroupIds = new Set(
-      allAssignments
-        .filter((a) => a.item_id === item.id && a.share_group_id !== null)
-        .map((a) => a.share_group_id)
-    )
-    shareGroupIds.forEach((groupId) => {
-      const members = allAssignments.filter((a) => a.share_group_id === groupId)
-      const anyActive = members.some((m) => m.status !== "rejected")
-      if (anyActive) shareTotal += Number(members[0].quantity) || 0
-    })
-
-    claimedPerItem.set(item.id, solo + shareTotal)
-  })
-
-  // Now check each non-owner payment
-  payments.forEach((p) => {
-    if (!ownerIds.has(p.participant_id)) {
-      ;(p.paid_item_ids || []).forEach((id) => {
-        const item = data.items.find((i) => i.id === id)
-        if (!item) return
-        const totalClaimed = claimedPerItem.get(id) || 0
-        // Lock only if fully claimed (no room for new tickers)
-        if (totalClaimed >= item.quantity) {
-          lockedItemIds.add(id)
-        }
-      })
-    }
-  })
-}
+  // Items closed to new tickers: a non-owner has paid (or is awaiting
+  // verification) and every unit is spoken for. Rule lives in lib/billing.
+  const lockedItemIds = data
+    ? computeLockedItemIds(data.items, data.participants, allAssignments, payments)
+    : new Set<string>()
 
   // Change notifications
  useChangeNotifications({
@@ -273,6 +222,7 @@ charges={charges}
       lockedItemIds={lockedItemIds}
       onIncrement={incrementSolo}
       onDecrement={decrementSolo}
+      onSetSolo={setSoloItemQty}
       onCreateShare={createShare}
       onConfirmShare={confirmShare}
       onRejectShare={rejectShare}

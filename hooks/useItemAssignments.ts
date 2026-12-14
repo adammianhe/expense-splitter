@@ -188,11 +188,15 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
   // ============================================
 
   // Create a new share - initiator + tagged people
-  // Initiator is auto-confirmed, others are pending
+  // Initiator is auto-confirmed, others are pending.
+  // `takeFromSolo`: how many of the initiator's own unpaid solo units this
+  // share converts (tick-then-share). Those units move out of the solo claim
+  // once the share is created, so nothing is counted twice (bug #8).
   const createShare = async (
     itemId: string,
     quantity: number,
-    taggedParticipantIds: string[]
+    taggedParticipantIds: string[],
+    takeFromSolo: number = 0
   ) => {
     if (!participantId) return
     if (taggedParticipantIds.length === 0) {
@@ -227,6 +231,11 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
 
     const { error } = await supabase.from("item_assignments").insert(rows)
     if (error) throw error
+
+    if (takeFromSolo > 0) {
+      const current = soloQty.get(itemId) || 0
+      await setSoloItemQty(itemId, Math.max(0, current - takeFromSolo))
+    }
   }
 
   // Confirm participation in a share
@@ -294,6 +303,7 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
     loading,
     incrementSolo,
     decrementSolo,
+    setSoloItemQty,
     createShare,
     confirmShare,
     rejectShare,
