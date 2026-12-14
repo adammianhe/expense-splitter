@@ -120,7 +120,7 @@ export default function AppHeader({ onReload }: Props = {}) {
           {authLoading ? (
             <Skeleton className="w-8 h-8 rounded-full" />
           ) : (
-            <Tooltip content="Account">
+            <Tooltip content="Account" position="left">
               <button
                 onClick={handleProfileClick}
                 aria-label={isSignedIn ? "Open profile menu" : "Sign in"}
