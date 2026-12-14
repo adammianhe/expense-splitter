@@ -35,7 +35,7 @@ export function useUserSessions() {
     }
 
     channelRef.current = supabase
-      .channel(`user_sessions:${userId}`)
+      .channel(`user_sessions:${userId}:${Math.random().toString(36).slice(2)}`)
       .on(
         "postgres_changes",
         {
