@@ -1,7 +1,10 @@
 "use client"
 
 import { useEffect, useState, use } from "react"
-import { useSession } from "@/hooks/useSession"
+import { useSessionBundle } from "@/hooks/useSessionBundle"
+import { useSessionChannel } from "@/hooks/useSessionChannel"
+import { useOwnerAccess } from "@/hooks/useOwnerAccess"
+import { NO_OWNER_ACCESS_MESSAGE } from "@/lib/ownerToken"
 import { useItemAssignments } from "@/hooks/useItemAssignments"
 import { usePayments } from "@/hooks/usePayments"
 import { useSessionBills } from "@/hooks/useSessionBills"
@@ -23,19 +26,36 @@ import AppHeader from "@/components/AppHeader"
 import { Skeleton, SkeletonCard, SkeletonItemRow } from "@/components/ui/Skeleton"
 
 
+const EMPTY: never[] = []
+
 export default function SessionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: sessionId } = use(params)
-  const { data, loading, error, reload } = useSession(sessionId)
-  const { receipts, uploadReceipt, deleteReceipt } = useReceipts(sessionId)
+  // One RPC loads the whole session; the broadcast channel tells us when to
+  // load it again. No table is read directly any more.
+  const { bundle, loading, error, reload } = useSessionBundle(sessionId)
+  useSessionChannel(sessionId, reload)
+  const data = bundle
+  const [participantId, setParticipantId] = useState<string | null>(null)
+  const [checkedStorage, setCheckedStorage] = useState(false)
+
+  const currentParticipant =
+    participantId && data ? data.participants.find((p) => p.id === participantId) || null : null
+  const ownerAccess = useOwnerAccess(sessionId, currentParticipant)
+  const ownerToken = ownerAccess.token
+
+  const { receipts, uploadReceipt, deleteReceipt } = useReceipts(
+    sessionId,
+    data?.receipts || EMPTY,
+    ownerToken,
+    reload
+  )
   const {
     paymentMethods,
     uploadPaymentMethod,
     updatePaymentMethodLabel,
     deletePaymentMethod,
-  } = usePaymentMethods(sessionId)
-  const { charges } = useSessionCharges(sessionId)
-  const [participantId, setParticipantId] = useState<string | null>(null)
-  const [checkedStorage, setCheckedStorage] = useState(false)
+  } = usePaymentMethods(sessionId, data?.payment_methods || EMPTY, ownerToken, reload)
+  const { charges } = useSessionCharges(sessionId, data?.charges || EMPTY, ownerToken, reload)
 
   // Scroll to top when navigating to this page
   useEffect(() => {
@@ -64,7 +84,7 @@ const {
   confirmShare,
   rejectShare,
   removeShare,
-} = useItemAssignments(sessionId, participantId)
+} = useItemAssignments(sessionId, participantId, data?.assignments || EMPTY, reload)
 
   const {
     payments,
@@ -74,7 +94,7 @@ const {
     cancelPayment,
     markAsCash,
     ownerConfirmPayment,
-  } = usePayments(sessionId)
+  } = usePayments(sessionId, data?.payments || EMPTY, ownerToken, reload)
 
   const { bills, summary } = useSessionBills(
     data?.session || null,
@@ -85,7 +105,7 @@ const {
     charges
   )
 
-  const editor = useSessionEditor(sessionId, payments, reload)
+  const editor = useSessionEditor(sessionId, payments, ownerToken, reload)
 
   // Items closed to new tickers: a non-owner has paid (or is awaiting
   // verification) and every unit is spoken for. Rule lives in lib/billing.
@@ -141,10 +161,6 @@ const {
     )
   }
 
-  const currentParticipant = participantId
-    ? data.participants.find((p) => p.id === participantId)
-    : null
-
   // If saved participant got deleted by owner, clear localStorage
   if (participantId && !currentParticipant) {
     clearParticipantId(sessionId)
@@ -160,9 +176,22 @@ const {
     sessionId={sessionId}
     sessionName={data.session.name}
     participants={data.participants}
-    onPicked={setParticipantId}
+    onPicked={async (id: string) => {
+      // A newly added name is not in the bundle yet: load it first, or the
+      // "participant was deleted" check below would clear the saved id.
+      if (!data.participants.some((p) => p.id === id)) await reload()
+      setParticipantId(id)
+    }}
   />
 ) : currentParticipant.is_owner ? (
+  <>
+  {ownerAccess.status === "denied" && (
+    <div className="max-w-md mx-auto px-6 pt-4">
+      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        {NO_OWNER_ACCESS_MESSAGE}
+      </div>
+    </div>
+  )}
   <OwnerDashboard
   receipts={receipts}
 onUploadReceipt={(file: File) => uploadReceipt(file, currentParticipant.id).then(() => {})}
@@ -206,7 +235,7 @@ charges={charges}
         ownerConfirmPayment(participantId, amount, paidItemIds, paidItemQuantities, paidShareGroupIds)
       }
     />
-  
+  </>
 ) : (
   <ItemTicker
   receipts={receipts}
@@ -227,7 +256,7 @@ charges={charges}
       onConfirmShare={confirmShare}
       onRejectShare={rejectShare}
       onRemoveShare={removeShare}
-      onCancelPayment={cancelPayment}
+      onCancelPayment={(paymentId: string) => cancelPayment(currentParticipant.id, paymentId)}
       onSwitchName={() => {
         clearParticipantId(sessionId)
         setParticipantId(null)

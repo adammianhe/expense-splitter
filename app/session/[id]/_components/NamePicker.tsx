@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Participant } from "@/types"
-import { supabase } from "@/lib/supabase"
+import { joinSession } from "@/lib/api"
 import { saveParticipantId } from "@/lib/utils"
 import { addStoredSession } from "@/lib/sessionHistory"
 import { useAuth } from "@/contexts/AuthContext"
@@ -15,7 +15,7 @@ type Props = {
   sessionId: string
   sessionName: string
   participants: Participant[]
-  onPicked: (participantId: string) => void
+  onPicked: (participantId: string) => void | Promise<void>
 }
 
 export default function NamePicker({ sessionId, sessionName, participants, onPicked }: Props) {
@@ -73,18 +73,8 @@ export default function NamePicker({ sessionId, sessionName, participants, onPic
     if (!newName.trim()) return
     setLoading(true)
     try {
-      const { data, error } = await supabase
-        .from("participants")
-        .insert({
-          session_id: sessionId,
-          name: newName.trim(),
-          is_owner: false,
-        })
-        .select()
-        .single()
-
-      if (error) throw error
-      pickName(data.id, false)
+      const participant = await joinSession(sessionId, newName.trim())
+      pickName(participant.id, false)
     } catch (err: any) {
       alert("Error: " + err.message)
       setLoading(false)

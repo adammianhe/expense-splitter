@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { supabase } from "@/lib/supabase"
+import * as api from "@/lib/api"
+import { saveOwnerToken } from "@/lib/ownerToken"
+import { uploadSessionImage } from "@/lib/uploads"
 import { ItemForm, ParticipantForm } from "@/types"
 import { PaymentMethodDraft } from "@/app/create/_components/PaymentMethodsSection"
 import { ChargeInput } from "@/app/create/_components/ChargesSection"
@@ -76,28 +78,6 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
     return null
   }
 
-  const uploadQR = async (sessionId: string): Promise<string | null> => {
-    if (!qrFile) return null
-
-    const fileExt = qrFile.name.split(".").pop()
-    const fileName = `${sessionId}/qr.${fileExt}`
-
-    const { error } = await supabase.storage
-      .from("session-uploads")
-      .upload(fileName, qrFile, { upsert: true })
-
-    if (error) {
-      console.error("QR upload error:", error)
-      return null
-    }
-
-    const { data: { publicUrl } } = supabase.storage
-      .from("session-uploads")
-      .getPublicUrl(fileName)
-
-    return publicUrl
-  }
-
   const createSession = async () => {
     const error = validate()
     if (error) {
@@ -109,222 +89,116 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
     const startTime = Date.now()
 
     try {
-      // 1. Create session
-      const { data: session, error: sessionError } = await supabase
-        .from("sessions")
-        .insert({
-          name: sessionName,
-          mode: "normal",
-          status: "open",
-          // Unified charges now live in the session_charges table. Legacy
-          // tax/service columns are left empty for backward compat; types are
-          // null (values 0) so old-session fallback logic treats them as absent.
-          tax_type: null,
-          tax_value: 0,
-          service_type: null,
-          service_value: 0,
-        })
-        .select()
-        .single()
-
-      if (sessionError) throw sessionError
-
-      // 2. Upload QR if provided, update session
-      if (qrFile) {
-        const qrUrl = await uploadQR(session.id)
-        if (qrUrl) {
-          await supabase
-            .from("sessions")
-            .update({ qr_image_url: qrUrl })
-            .eq("id", session.id)
-        }
-      }
-
-    // 3. Create participants
-const participantRows = participants.map((p, index) => ({
-  session_id: session.id,
-  name: p.name.trim(),
-  is_owner: index === 0,
-}))
-
-const { data: insertedParticipants, error: participantsError } = await supabase
-  .from("participants")
-  .insert(participantRows)
-  .select()
-
-if (participantsError) throw participantsError
-
-// Find the owner participant (first one inserted)
-const ownerParticipant = insertedParticipants?.find((p: any) => p.is_owner)
-
-// Save owner's participant ID to localStorage so they skip name picker
-if (ownerParticipant && typeof window !== "undefined") {
-  localStorage.setItem(`session_${session.id}_participant`, ownerParticipant.id)
-  const joinedAt = new Date().toISOString()
-  try {
-    addStoredSession({
-      sessionId: session.id,
-      participantId: ownerParticipant.id,
-      role: "owner",
-      sessionName: sessionName.trim(),
-      joinedAt,
-    })
-  } catch {
-    // best effort
-  }
-
-  if (user) {
-    addUserSession({
-      userId: user.id,
-      sessionId: session.id,
-      participantId: ownerParticipant.id,
-      role: "owner",
-      joinedAt,
-    }).then((result) => {
-      if (result.error) {
-        addToRetryQueue({
-          sessionId: session.id,
-          participantId: ownerParticipant.id,
-          role: "owner",
-          joinedAt,
-          attemptedAt: new Date().toISOString(),
-        })
-      }
-    }).catch(() => {
-      addToRetryQueue({
-        sessionId: session.id,
-        participantId: ownerParticipant.id,
-        role: "owner",
-        joinedAt,
-        attemptedAt: new Date().toISOString(),
-      })
-    })
-  }
-}
-
-      // 4. Create items - convert to per-item price if mode is "total"
-const itemRows = items.map((item) => {
-  const qty = parseInt(item.quantity) || 1
-  const inputPrice = parseFloat(item.price)
-  const pricePerItem = item.priceMode === "total" ? inputPrice / qty : inputPrice
-
-
-
-  return {
-    session_id: session.id,
-    name: item.name.trim(),
-    price: Math.round(pricePerItem * 100) / 100,
-    quantity: qty,
-  }
-})
-
-      const { error: itemsError } = await supabase.from("items").insert(itemRows)
-
-      // 5. Upload receipts (if any)
-if (receiptFiles.length > 0) {
-  for (const file of receiptFiles) {
-    try {
-      const ext = file.name.split(".").pop() || "jpg"
-      const fileName = `receipts/${session.id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`
-
-      const { error: uploadError } = await supabase.storage
-        .from("session-uploads")
-        .upload(fileName, file, { cacheControl: "3600", upsert: false })
-
-      if (!uploadError) {
-        const { data: urlData } = supabase.storage
-          .from("session-uploads")
-          .getPublicUrl(fileName)
-
-        await supabase.from("receipts").insert({
-          session_id: session.id,
-          image_url: urlData.publicUrl,
-          uploaded_by_participant_id: ownerParticipant.id,
-        })
-      }
-    } catch (e) {
-      // Best effort - don't fail session creation
-      console.error("Receipt upload error:", e)
-    }
-  }
-}
-
-      // 6. Upload payment methods (multiple QRs). Legacy single qr_image_url
-      // above still works for backward compat; these are the new multi-QR rows.
-      // Errors here are surfaced (alert + console) instead of swallowed, so a
-      // failed upload/insert is visible rather than silently dropping the QR.
-      if (paymentMethods.length > 0) {
-        const pmErrors: string[] = []
-        for (let i = 0; i < paymentMethods.length; i++) {
-          const { file, label } = paymentMethods[i]
-          const tag = label && label.trim() ? label.trim() : `QR ${i + 1}`
-          try {
-            const ext = file.name.split(".").pop() || "jpg"
-            const fileName = `payment-methods/${session.id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`
-
-            const { error: uploadError } = await supabase.storage
-              .from("session-uploads")
-              .upload(fileName, file, { cacheControl: "3600", upsert: false })
-
-            if (uploadError) {
-              console.error("Payment method storage upload error:", uploadError)
-              pmErrors.push(`${tag}: ${uploadError.message}`)
-              continue
-            }
-
-            const { data: urlData } = supabase.storage
-              .from("session-uploads")
-              .getPublicUrl(fileName)
-
-            const { error: insertError } = await supabase
-              .from("payment_methods")
-              .insert({
-                session_id: session.id,
-                image_url: urlData.publicUrl,
-                label: label && label.trim() ? label.trim() : null,
-                display_order: i,
-              })
-
-            if (insertError) {
-              console.error("Payment method DB insert error:", insertError)
-              pmErrors.push(`${tag}: ${insertError.message}`)
-            }
-          } catch (e: any) {
-            console.error("Payment method upload error:", e)
-            pmErrors.push(`${tag}: ${e?.message || e}`)
+      // 1. Session, people, items and charges in one atomic RPC. The first
+      // person is the owner. Unified charges live in session_charges; the
+      // legacy tax/service columns are left empty by the server.
+      const created = await api.createSession({
+        name: sessionName.trim(),
+        participants: participants.map((p) => ({ name: p.name.trim() })),
+        // Convert to per-item price if mode is "total"
+        items: items.map((item) => {
+          const qty = parseInt(item.quantity) || 1
+          const inputPrice = parseFloat(item.price)
+          const pricePerItem = item.priceMode === "total" ? inputPrice / qty : inputPrice
+          return {
+            name: item.name.trim(),
+            price: Math.round(pricePerItem * 100) / 100,
+            quantity: qty,
           }
-        }
-        if (pmErrors.length > 0) {
-          alert("Some payment QR codes failed to save:\n" + pmErrors.join("\n"))
-        }
-      }
-
-      // 7. Insert additional charges (unified tax/service/tip rows)
-      if (charges.length > 0) {
-        const chargeRows = charges.map((c, i) => ({
-          session_id: session.id,
+        }),
+        charges: charges.map((c) => ({
           label: c.label && c.label.trim() ? c.label.trim() : null,
           charge_type: c.charge_type,
           charge_value: parseFloat(c.charge_value) || 0,
-          display_order: i,
-        }))
+        })),
+      })
 
-        const { error: chargesError } = await supabase
-          .from("session_charges")
-          .insert(chargeRows)
+      const sessionId = created.session_id
+      const ownerParticipantId = created.owner_participant_id
+      const owner = { sessionId, ownerToken: created.owner_token }
 
-        if (chargesError) {
-          console.error("Session charges insert error:", chargesError)
-          alert("Some charges failed to save: " + chargesError.message)
+      // 2. This device is the owner: keep the token next to the participant id.
+      saveOwnerToken(sessionId, created.owner_token)
+      localStorage.setItem(`session_${sessionId}_participant`, ownerParticipantId)
+      const joinedAt = new Date().toISOString()
+      try {
+        addStoredSession({
+          sessionId,
+          participantId: ownerParticipantId,
+          role: "owner",
+          sessionName: sessionName.trim(),
+          joinedAt,
+        })
+      } catch {
+        // best effort
+      }
+
+      if (user) {
+        const queueRetry = () =>
+          addToRetryQueue({
+            sessionId,
+            participantId: ownerParticipantId,
+            role: "owner",
+            joinedAt,
+            attemptedAt: new Date().toISOString(),
+          })
+        addUserSession({
+          userId: user.id,
+          sessionId,
+          participantId: ownerParticipantId,
+          role: "owner",
+          joinedAt,
+        })
+          .then((result) => {
+            if (result.error) queueRetry()
+          })
+          .catch(queueRetry)
+      }
+
+      // 3. Images. Upload failures are surfaced (alert) instead of failing
+      // the whole session: the owner can add them again from the dashboard.
+      const uploadErrors: string[] = []
+
+      if (qrFile) {
+        try {
+          const url = await uploadSessionImage(sessionId, owner.ownerToken, qrFile)
+          await api.setSessionQr(owner, url)
+        } catch (e) {
+          console.error("QR upload error:", e)
+          uploadErrors.push(`QR: ${e instanceof Error ? e.message : e}`)
         }
       }
 
-      if (itemsError) throw itemsError
+      for (const file of receiptFiles) {
+        try {
+          const url = await uploadSessionImage(sessionId, owner.ownerToken, file)
+          await api.addReceipt(owner, url, ownerParticipantId)
+        } catch (e) {
+          console.error("Receipt upload error:", e)
+          uploadErrors.push(`Receipt: ${e instanceof Error ? e.message : e}`)
+        }
+      }
+
+      for (let i = 0; i < paymentMethods.length; i++) {
+        const { file, label } = paymentMethods[i]
+        const tag = label && label.trim() ? label.trim() : `QR ${i + 1}`
+        try {
+          const url = await uploadSessionImage(sessionId, owner.ownerToken, file)
+          await api.addPaymentMethod(owner, url, label && label.trim() ? label.trim() : null)
+        } catch (e) {
+          console.error("Payment method upload error:", e)
+          uploadErrors.push(`${tag}: ${e instanceof Error ? e.message : e}`)
+        }
+      }
+
+      if (uploadErrors.length > 0) {
+        alert("Some images failed to save:\n" + uploadErrors.join("\n"))
+      }
 
       try {
         if (typeof window !== "undefined") {
           posthog.capture("session_created", {
-            session_id: session.id,
+            session_id: sessionId,
             item_count: items.length,
             participant_count: participants.length,
             has_tax: charges?.length > 0,
@@ -342,9 +216,9 @@ if (receiptFiles.length > 0) {
       await new Promise((resolve) => setTimeout(resolve, 500 - elapsed))
     }
       clearCreateDraft()
-      router.push(`/session/${session.id}`)
-    } catch (error: any) {
-      alert("Error: " + error.message)
+      router.push(`/session/${sessionId}`)
+    } catch (error) {
+      alert("Error: " + (error instanceof Error ? error.message : String(error)))
       setLoading(false)
     }
   }
