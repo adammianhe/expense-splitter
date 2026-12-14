@@ -28,6 +28,14 @@ export default function PrivacyPage() {
           Google or with an email address. Signing in only lets the owner see
           their bills and keep owner access on another device. It is optional.
         </p>
+        <p>
+          If you choose Google, Google&apos;s sign-in window tells us your
+          email address, name and Google account id, which are kept with your
+          account. When you open the sign-in window, your browser loads
+          Google&apos;s sign-in code from Google, so Google can see that you
+          visited the sign-in screen of this site, under Google&apos;s own
+          privacy policy.
+        </p>
       </section>
 
       <section>
@@ -114,7 +122,8 @@ export default function PrivacyPage() {
         <p>
           Bill data, uploaded images and sign-in accounts are stored with
           Supabase. The website is hosted on Vercel. Analytics go to PostHog.
-          These services process the data on our behalf to run the app.
+          Google handles Google sign-in. These services process the data on
+          our behalf to run the app.
         </p>
       </section>
 
