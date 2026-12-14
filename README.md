@@ -329,6 +329,7 @@ Names only. Never commit real values; `.env.local` is git-ignored.
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | browser + server | Supabase anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | server only | `/api/upload` (owner check, signed upload URLs). Never prefix with `NEXT_PUBLIC_` |
 | `CRON_SECRET` | server only | Protects `/api/cron/cleanup`, the weekly cleanup of orphaned uploads (see `vercel.json`) |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | browser | Google's own sign-in button (optional; without it Google sign-in uses the Supabase redirect) |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | Analytics (optional) |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | Analytics (optional) |
 

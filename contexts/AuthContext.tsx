@@ -19,6 +19,7 @@ type AuthContextType = {
   signUpWithPassword: (email: string, password: string) => Promise<{ error?: string }>
   signInWithPassword: (email: string, password: string) => Promise<{ error?: string }>
   signInWithGoogle: () => Promise<{ error?: string }>
+  signInWithGoogleIdToken: (idToken: string, rawNonce: string) => Promise<{ error?: string }>
   resetPassword: (email: string) => Promise<{ error?: string }>
   updatePassword: (newPassword: string) => Promise<{ error?: string }>
   signOut: () => Promise<void>
@@ -32,6 +33,7 @@ const AuthContext = createContext<AuthContextType>({
   signUpWithPassword: async () => ({}),
   signInWithPassword: async () => ({}),
   signInWithGoogle: async () => ({}),
+  signInWithGoogleIdToken: async () => ({}),
   resetPassword: async () => ({}),
   updatePassword: async () => ({}),
   signOut: async () => {},
@@ -122,6 +124,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return {}
   }
 
+  // Google Identity Services flow: Google's button returns an ID token and
+  // Supabase verifies it. rawNonce is the unhashed nonce whose SHA-256 was
+  // given to Google. Fallback is signInWithGoogle (redirect) above.
+  const signInWithGoogleIdToken = async (
+    idToken: string,
+    rawNonce: string
+  ): Promise<{ error?: string }> => {
+    lastAuthMethod.current = "google"
+    const { error } = await supabase.auth.signInWithIdToken({
+      provider: "google",
+      token: idToken,
+      nonce: rawNonce,
+    })
+    if (error) return { error: error.message }
+    return {}
+  }
+
   const resetPassword = async (email: string): Promise<{ error?: string }> => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo:
@@ -152,6 +171,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signUpWithPassword,
         signInWithPassword,
         signInWithGoogle,
+        signInWithGoogleIdToken,
         resetPassword,
         updatePassword,
         signOut,
