@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/useToast"
 import ToastContainer from "@/components/ui/ToastContainer"
 import SessionList from "@/components/SessionList"
 import SessionsOverlay from "@/components/SessionsOverlay"
+import SiteFooter from "@/components/SiteFooter"
 
 type AuthToast = { type: "success" | "error"; message: string }
 
@@ -181,7 +182,7 @@ export default function HomePage() {
 
       {hasHistory ? (
         /* ── RETURNING USER: compact top layout ── */
-        <main className="min-h-[calc(100dvh-60px)] p-6">
+        <main className="min-h-[calc(100dvh-60px-3.5rem)] p-6">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -222,7 +223,7 @@ export default function HomePage() {
         </main>
       ) : (
         /* ── FIRST TIMER: centered layout ── */
-        <main className="min-h-[calc(100dvh-60px)] flex items-center justify-center px-6">
+        <main className="min-h-[calc(100dvh-60px-3.5rem)] flex items-center justify-center px-6">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -281,6 +282,8 @@ export default function HomePage() {
           </motion.div>
         </main>
       )}
+
+      <SiteFooter />
 
       <AnimatePresence>
         {showHowItWorks && (
