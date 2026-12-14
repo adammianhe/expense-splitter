@@ -6,6 +6,7 @@ import { AuthProvider } from "@/contexts/AuthContext"
 import SyncManager from "@/components/SyncManager"
 import PostHogProvider from "@/providers/PostHogProvider"
 import ErrorBoundary from "@/components/ErrorBoundary"
+import AppToaster from "@/components/AppToaster"
 
 const inter = Inter({
   subsets: ["latin"],
@@ -72,6 +73,7 @@ export default function RootLayout({
           </AuthProvider>
         </ErrorBoundary>
       </PostHogProvider>
+      <AppToaster />
     </body>
   </html>
 );

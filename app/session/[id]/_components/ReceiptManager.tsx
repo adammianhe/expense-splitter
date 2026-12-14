@@ -3,6 +3,8 @@
 import { useState, useRef } from "react"
 import { Receipt } from "@/types"
 import { Receipt as ReceiptIcon, Camera } from "lucide-react"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   receipts: Receipt[]
@@ -29,7 +31,7 @@ export default function ReceiptManager({
     try {
       await onUpload(file)
     } catch (err: any) {
-      alert("Upload error: " + err.message)
+      toast.error(friendlyError(err, "Upload failed. Please try again."))
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
@@ -41,7 +43,7 @@ export default function ReceiptManager({
     try {
       await onDelete(receipt)
     } catch (err: any) {
-      alert("Delete error: " + err.message)
+      toast.error(friendlyError(err, "Could not delete. Please try again."))
     }
   }
 

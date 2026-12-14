@@ -7,6 +7,8 @@ import Button from "@/components/ui/Button"
 import { QrCode, Banknote, AlertTriangle, Check } from "lucide-react"
 import Spinner from "@/components/ui/Spinner"
 import posthog from "posthog-js"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   session: Session
@@ -54,7 +56,7 @@ export default function PaymentModal({
       }
       onClose()
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
       setLoading(false)
     }
   }
