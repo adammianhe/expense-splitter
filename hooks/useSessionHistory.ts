@@ -1,10 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase"
+import { getSessionBundles, SessionBundle } from "@/lib/api"
 import { getStoredSessions, StoredSession } from "@/lib/sessionHistory"
 import { computeSessionBills, fromSen } from "@/lib/billing"
-import { Session, Item, SessionCharge, Participant, Payment } from "@/types"
 import { useAuth } from "@/contexts/AuthContext"
 import { useUserSessions } from "@/hooks/useUserSessions"
 
@@ -40,8 +39,8 @@ function cachedErrorItem(stored: StoredSession): SessionHistoryItem {
   }
 }
 
-async function fetchOne(stored: StoredSession): Promise<SessionHistoryItem> {
-  const staleResult: SessionHistoryItem = {
+function staleItem(stored: StoredSession): SessionHistoryItem {
+  return {
     sessionId: stored.sessionId,
     participantId: stored.participantId,
     sessionName: stored.sessionName,
@@ -55,103 +54,80 @@ async function fetchOne(stored: StoredSession): Promise<SessionHistoryItem> {
     isStale: true,
     fetchError: false,
   }
+}
 
-  try {
-    const [sessionRes, itemsRes, chargesRes, assignmentsRes, paymentsRes, participantsRes] =
-      await Promise.all([
-        supabase
-          .from("sessions")
-          .select("*")
-          .eq("id", stored.sessionId)
-          .maybeSingle(),
-        supabase
-          .from("items")
-          .select("*")
-          .eq("session_id", stored.sessionId),
-        supabase
-          .from("session_charges")
-          .select("*")
-          .eq("session_id", stored.sessionId)
-          .order("display_order"),
-        supabase
-          .from("item_assignments")
-          .select("*, items!inner(session_id)")
-          .eq("items.session_id", stored.sessionId),
-        supabase
-          .from("payments")
-          .select("*")
-          .eq("session_id", stored.sessionId),
-        supabase
-          .from("participants")
-          .select("*")
-          .eq("session_id", stored.sessionId),
-      ])
+function toHistoryItem(stored: StoredSession, bundle: SessionBundle): SessionHistoryItem {
+  const { session, items, charges, assignments, payments, participants } = bundle
 
-    // Network / auth error on the primary session query
-    if (sessionRes.error) return cachedErrorItem(stored)
+  // Same engine as the session page, so the list and the page never
+  // disagree. "Settled" is computed live (bug #7), never read from
+  // sessions.status.
+  const result = computeSessionBills({
+    session,
+    participants,
+    items,
+    assignments,
+    payments,
+    charges,
+  })
 
-    // Session deleted from DB
-    if (!sessionRes.data) return staleResult
+  const base = {
+    sessionId: stored.sessionId,
+    participantId: stored.participantId,
+    sessionName: session.name,
+    joinedAt: stored.joinedAt,
+    lastVisitedAt: stored.lastVisitedAt || stored.joinedAt,
+    createdAt: session.created_at,
+    isStale: false,
+    fetchError: false,
+  }
 
-    const session = sessionRes.data as Session
-    // Use empty arrays for secondary table failures (non-critical)
-    const items = (itemsRes.data || []) as Item[]
-    const charges = (chargesRes.data || []) as SessionCharge[]
-    const allAssignments = assignmentsRes.data || []
-    const payments = (paymentsRes.data || []) as Payment[]
-    const participants = (participantsRes.data || []) as Participant[]
-
-    // Same engine as the session page, so the list and the page never
-    // disagree. "Settled" is computed live (bug #7), never read from
-    // sessions.status.
-    const result = computeSessionBills({
-      session,
-      participants,
-      items,
-      assignments: allAssignments,
-      payments,
-      charges,
-    })
-
-    const base = {
-      sessionId: stored.sessionId,
-      participantId: stored.participantId,
-      sessionName: session.name,
-      joinedAt: stored.joinedAt,
-      lastVisitedAt: stored.lastVisitedAt || stored.joinedAt,
-      createdAt: session.created_at,
-      isStale: false,
-      fetchError: false,
-    }
-
-    if (stored.role === "owner") {
-      return {
-        ...base,
-        role: "owner",
-        status: result.settled ? "settled" : "pending",
-        outstandingAmount: fromSen(Math.max(0, result.totalBillSen - result.collectedSen)),
-        totalAmount: fromSen(result.totalBillSen),
-      }
-    }
-
-    const mine = result.bills.find((b) => b.participant.id === stored.participantId)
-    if (!mine) return staleResult
-    const owedSen = Math.max(mine.amountOwedSen, mine.unpaid.totalSen)
-    let status: "settled" | "pending" | "active"
-    if (owedSen > 0 || mine.totals.pendingSen > 0) status = "pending"
-    else if (mine.totals.verifiedSen > 0) status = "settled"
-    else status = "active"
-
+  if (stored.role === "owner") {
     return {
       ...base,
-      role: "friend",
-      status,
-      outstandingAmount: fromSen(owedSen),
-      totalAmount: fromSen(mine.bill.totalSen),
+      role: "owner",
+      status: result.settled ? "settled" : "pending",
+      outstandingAmount: fromSen(Math.max(0, result.totalBillSen - result.collectedSen)),
+      totalAmount: fromSen(result.totalBillSen),
     }
-  } catch {
-    return cachedErrorItem(stored)
   }
+
+  const mine = result.bills.find((b) => b.participant.id === stored.participantId)
+  if (!mine) return staleItem(stored)
+  const owedSen = Math.max(mine.amountOwedSen, mine.unpaid.totalSen)
+  let status: "settled" | "pending" | "active"
+  if (owedSen > 0 || mine.totals.pendingSen > 0) status = "pending"
+  else if (mine.totals.verifiedSen > 0) status = "settled"
+  else status = "active"
+
+  return {
+    ...base,
+    role: "friend",
+    status,
+    outstandingAmount: fromSen(owedSen),
+    totalAmount: fromSen(mine.bill.totalSen),
+  }
+}
+
+// Loads all sessions in batches of 50 (the RPC limit). A failed batch marks
+// only its own sessions as fetch errors.
+async function fetchAll(stored: StoredSession[]): Promise<SessionHistoryItem[]> {
+  const out: SessionHistoryItem[] = []
+  for (let i = 0; i < stored.length; i += 50) {
+    const chunk = stored.slice(i, i + 50)
+    try {
+      const bundles = await getSessionBundles(chunk.map((s) => s.sessionId))
+      const byId = new Map(bundles.map((b) => [b.session.id, b]))
+      for (const s of chunk) {
+        const bundle = byId.get(s.sessionId)
+        // Missing from the result: session deleted from DB
+        out.push(bundle ? toHistoryItem(s, bundle) : staleItem(s))
+      }
+    } catch {
+      out.push(...chunk.map(cachedErrorItem))
+    }
+  }
+  return out
 }
 
 export function useSessionHistory() {
@@ -207,7 +183,7 @@ export function useSessionHistory() {
         setLoading(false)
         return
       }
-      const results = await Promise.all(merged.map(fetchOne))
+      const results = await fetchAll(merged)
       results.sort((a, b) => {
         const aTime = a.lastVisitedAt || a.joinedAt
         const bTime = b.lastVisitedAt || b.joinedAt

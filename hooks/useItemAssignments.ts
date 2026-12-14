@@ -1,76 +1,65 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase"
+import { useEffect, useMemo, useRef, useState } from "react"
+import * as api from "@/lib/api"
+import { ItemAssignment } from "@/types"
 
-export function useItemAssignments(sessionId: string, participantId: string | null) {
-  // Solo claims map: item_id → quantity (only counts solo rows where share_group_id is null)
-  const [soloQty, setSoloQty] = useState<Map<string, number>>(new Map())
-  const [allAssignments, setAllAssignments] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
+// Claims (solo ticks and share groups) for one session. Data comes from the
+// session bundle; writes go through RPCs that enforce the quantity rules on
+// the server. Solo +/- stays optimistic so the counter and the bill total
+// move instantly, then reconciles when the bundle reloads.
+export function useItemAssignments(
+  sessionId: string,
+  participantId: string | null,
+  serverAssignments: ItemAssignment[],
+  reload: () => Promise<void>
+) {
+  const [allAssignments, setAllAssignments] = useState<ItemAssignment[]>(serverAssignments)
+  const pendingWrites = useRef(0)
+  // Solo writes run one after another so fast taps land in order.
+  const soloQueue = useRef<Promise<unknown>>(Promise.resolve())
 
-  const loadAssignments = async () => {
-    const { data, error } = await supabase
-      .from("item_assignments")
-      .select("*, items!inner(session_id)")
-      .eq("items.session_id", sessionId)
+  // Reconcile from the bundle whenever it changes, unless a write of ours is
+  // still in flight (its reload will bring the final state).
+  useEffect(() => {
+    if (pendingWrites.current === 0) setAllAssignments(serverAssignments)
+  }, [serverAssignments])
 
-    if (!error && data) {
-      setAllAssignments(data)
-
-      if (participantId) {
-        const myMap = new Map<string, number>()
-        data.forEach((row: any) => {
-          if (
-            row.participant_id === participantId &&
-            row.share_group_id === null &&
-            row.status !== "rejected"
-          ) {
-            myMap.set(row.item_id, Number(row.quantity) || 1)
-          }
-        })
-        setSoloQty(myMap)
+  // Solo claims map: item_id -> quantity (solo rows only, not rejected)
+  const soloQty = useMemo(() => {
+    const map = new Map<string, number>()
+    if (!participantId) return map
+    for (const row of allAssignments) {
+      if (
+        row.participant_id === participantId &&
+        row.share_group_id === null &&
+        row.status !== "rejected"
+      ) {
+        map.set(row.item_id, Number(row.quantity) || 1)
       }
     }
-    setLoading(false)
-  }
+    return map
+  }, [allAssignments, participantId])
 
-  useEffect(() => {
-    loadAssignments()
-
-    const channel = supabase
-      .channel(`assignments-${sessionId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "item_assignments",
-        },
-        () => loadAssignments()
-      )
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(channel)
+  const withWrite = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    pendingWrites.current++
+    try {
+      return await fn()
+    } finally {
+      pendingWrites.current--
+      await reload()
     }
-  }, [sessionId, participantId])
+  }
 
   // ============================================
   // SOLO CLAIMS
   // ============================================
 
-  // Patches the LOCAL allAssignments array to match a solo qty change. This
-  // matters because useSessionBills computes bill totals from
-  // `allAssignments`, not `soloQty` — without this, the item's own +/-
-  // counter feels instant (soloQty is optimistic) but "Total to pay" lags a
-  // full DB round-trip behind, since it was only ever refreshed by the
-  // realtime echo from loadAssignments().
   const patchAssignmentsForSolo = (
-    prev: any[],
+    prev: ItemAssignment[],
     itemId: string,
     newQty: number
-  ): any[] => {
+  ): ItemAssignment[] => {
     const idx = prev.findIndex(
       (a) =>
         a.item_id === itemId &&
@@ -84,16 +73,19 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
       return next
     }
     if (idx === -1) {
+      const now = new Date().toISOString()
       return [
         ...prev,
         {
           id: `optimistic-${itemId}-${participantId}`,
           item_id: itemId,
-          participant_id: participantId,
+          participant_id: participantId as string,
           assigned_by_participant_id: participantId,
           status: "confirmed",
           quantity: newQty,
           share_group_id: null,
+          created_at: now,
+          updated_at: now,
         },
       ]
     }
@@ -104,72 +96,27 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
 
   const setSoloItemQty = async (itemId: string, newQty: number) => {
     if (!participantId) return
-
     const currentQty = soloQty.get(itemId) || 0
-    if (newQty === currentQty) return
+    const target = Math.max(0, newQty)
+    if (target === currentQty) return
 
-    // Optimistic UI — both soloQty (item counter) and allAssignments (bill
-    // totals) update immediately; the realtime echo will reconcile them
-    // with the real row once the write lands.
-    const newMap = new Map(soloQty)
-    if (newQty <= 0) newMap.delete(itemId)
-    else newMap.set(itemId, newQty)
-    setSoloQty(newMap)
+    setAllAssignments((prev) => patchAssignmentsForSolo(prev, itemId, target))
 
-    const previousAssignments = allAssignments
-    setAllAssignments((prev) => patchAssignmentsForSolo(prev, itemId, newQty))
-
-    if (newQty <= 0) {
-      // Delete solo assignment (only the solo row, not share rows)
-      const { error } = await supabase
-        .from("item_assignments")
-        .delete()
-        .eq("item_id", itemId)
-        .eq("participant_id", participantId)
-        .is("share_group_id", null)
-
-      if (error) {
-        const reverted = new Map(newMap)
-        reverted.set(itemId, currentQty)
-        setSoloQty(reverted)
-        setAllAssignments(previousAssignments)
-        alert("Error: " + error.message)
+    // Count the write now, so a reload that lands before it runs does not wipe
+    // the optimistic value. On error the reload puts the real numbers back.
+    pendingWrites.current++
+    const run = soloQueue.current.then(async () => {
+      try {
+        await api.setSoloQty(sessionId, participantId, itemId, target)
+      } catch (err) {
+        alert("Error: " + (err instanceof Error ? err.message : String(err)))
+      } finally {
+        pendingWrites.current--
+        await reload()
       }
-    } else if (currentQty === 0) {
-      // Create new solo assignment
-      const { error } = await supabase.from("item_assignments").insert({
-        item_id: itemId,
-        participant_id: participantId,
-        assigned_by_participant_id: participantId,
-        status: "confirmed",
-        quantity: newQty,
-        share_group_id: null,
-      })
-
-      if (error) {
-        const reverted = new Map(newMap)
-        reverted.delete(itemId)
-        setSoloQty(reverted)
-        setAllAssignments(previousAssignments)
-        alert("Error: " + error.message)
-      }
-    } else {
-      // Update existing solo assignment
-      const { error } = await supabase
-        .from("item_assignments")
-        .update({ quantity: newQty })
-        .eq("item_id", itemId)
-        .eq("participant_id", participantId)
-        .is("share_group_id", null)
-
-      if (error) {
-        const reverted = new Map(newMap)
-        reverted.set(itemId, currentQty)
-        setSoloQty(reverted)
-        setAllAssignments(previousAssignments)
-        alert("Error: " + error.message)
-      }
-    }
+    })
+    soloQueue.current = run
+    await run
   }
 
   const incrementSolo = async (itemId: string) => {
@@ -187,11 +134,10 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
   // SHARE GROUPS
   // ============================================
 
-  // Create a new share - initiator + tagged people
-  // Initiator is auto-confirmed, others are pending.
-  // `takeFromSolo`: how many of the initiator's own unpaid solo units this
-  // share converts (tick-then-share). Those units move out of the solo claim
-  // once the share is created, so nothing is counted twice (bug #8).
+  // Create a new share: creator confirmed, tagged people pending.
+  // `takeFromSolo`: how many of the creator's own unpaid solo units this share
+  // converts (tick-then-share). The server moves them in the same transaction,
+  // so nothing is counted twice (bug #8).
   const createShare = async (
     itemId: string,
     quantity: number,
@@ -205,102 +151,37 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
     if (quantity < 1) {
       throw new Error("Quantity must be at least 1")
     }
-
-    // Generate share_group_id client-side using crypto
-    const shareGroupId = crypto.randomUUID()
-
-    // Build rows: initiator (confirmed) + tagged (pending)
-    const rows = [
-      {
-        item_id: itemId,
-        participant_id: participantId,
-        assigned_by_participant_id: participantId,
-        status: "confirmed" as const,
-        quantity,
-        share_group_id: shareGroupId,
-      },
-      ...taggedParticipantIds.map((pid) => ({
-        item_id: itemId,
-        participant_id: pid,
-        assigned_by_participant_id: participantId,
-        status: "pending" as const,
-        quantity,
-        share_group_id: shareGroupId,
-      })),
-    ]
-
-    const { error } = await supabase.from("item_assignments").insert(rows)
-    if (error) throw error
-
-    if (takeFromSolo > 0) {
-      const current = soloQty.get(itemId) || 0
-      await setSoloItemQty(itemId, Math.max(0, current - takeFromSolo))
-    }
+    await withWrite(() =>
+      api.createShare({
+        sessionId,
+        participantId,
+        itemId,
+        qty: quantity,
+        tagged: taggedParticipantIds,
+        takeFromSolo,
+      })
+    )
   }
 
-  // Confirm participation in a share
   const confirmShare = async (shareGroupId: string) => {
     if (!participantId) return
-
-    const { error } = await supabase
-      .from("item_assignments")
-      .update({ status: "confirmed" })
-      .eq("share_group_id", shareGroupId)
-      .eq("participant_id", participantId)
-
-    if (error) throw error
+    await withWrite(() => api.respondShare(sessionId, participantId, shareGroupId, true))
   }
 
-  // Reject participation in a share
   const rejectShare = async (shareGroupId: string) => {
     if (!participantId) return
-
-    const { error } = await supabase
-      .from("item_assignments")
-      .update({ status: "rejected" })
-      .eq("share_group_id", shareGroupId)
-      .eq("participant_id", participantId)
-
-    if (error) throw error
+    await withWrite(() => api.respondShare(sessionId, participantId, shareGroupId, false))
   }
 
-  // Remove an entire share group (only initiator can do this)
+  // Remove an entire share group (only the creator can do this)
   const removeShare = async (shareGroupId: string) => {
-    const { error } = await supabase
-      .from("item_assignments")
-      .delete()
-      .eq("share_group_id", shareGroupId)
-
-    if (error) throw error
-  }
-
-  // Re-tag someone in an existing share (replace a rejected member)
-  // For now, simplest: just delete the rejected row, add a new pending row
-  const addShareMember = async (shareGroupId: string, newParticipantId: string) => {
     if (!participantId) return
-
-    // Get the share's item and quantity
-    const existing = allAssignments.find(
-      (a) => a.share_group_id === shareGroupId && a.participant_id === participantId
-    )
-    if (!existing) throw new Error("Share not found")
-
-    const { error } = await supabase.from("item_assignments").insert({
-      item_id: existing.item_id,
-      participant_id: newParticipantId,
-      assigned_by_participant_id: participantId,
-      status: "pending",
-      quantity: existing.quantity,
-      share_group_id: shareGroupId,
-    })
-
-    if (error) throw error
+    await withWrite(() => api.removeShare(sessionId, participantId, shareGroupId))
   }
 
   return {
     soloQty,
     allAssignments,
-    loading,
     incrementSolo,
     decrementSolo,
     setSoloItemQty,
@@ -308,6 +189,5 @@ export function useItemAssignments(sessionId: string, participantId: string | nu
     confirmShare,
     rejectShare,
     removeShare,
-    addShareMember,
   }
 }

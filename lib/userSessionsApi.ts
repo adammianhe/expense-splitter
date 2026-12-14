@@ -1,6 +1,11 @@
 import { supabase } from "@/lib/supabase"
+import { linkSessionToAccount, unlinkSessionFromAccount } from "@/lib/api"
+import { getOwnerToken } from "@/lib/ownerToken"
 import { UserSession } from "@/types"
 
+// Links a session to the signed-in account. Writes go through an RPC: an
+// owner link needs this device's owner token, so it can't be forged.
+// `userId` is kept for callers; the server uses the signed-in user.
 export async function addUserSession(params: {
   userId: string
   sessionId: string
@@ -8,41 +13,39 @@ export async function addUserSession(params: {
   role: "owner" | "friend"
   joinedAt?: string
 }): Promise<{ data?: UserSession; error?: Error }> {
-  const { data, error } = await supabase
-    .from("user_sessions")
-    .upsert(
-      {
-        user_id: params.userId,
-        session_id: params.sessionId,
-        participant_id: params.participantId,
-        role: params.role,
-        joined_at: params.joinedAt ?? new Date().toISOString(),
-      },
-      { onConflict: "user_id,session_id", ignoreDuplicates: true }
-    )
-    .select()
-    .single()
-
-  if (error && error.code !== "PGRST116") {
-    return { error: new Error(error.message) }
+  let ownerToken: string | null = null
+  if (params.role === "owner") {
+    ownerToken = getOwnerToken(params.sessionId)
+    if (!ownerToken) {
+      return { error: new Error("This device doesn't have owner access to this session") }
+    }
   }
-  return { data: data ?? undefined }
+  try {
+    const data = await linkSessionToAccount({
+      sessionId: params.sessionId,
+      participantId: params.participantId,
+      ownerToken,
+      joinedAt: params.joinedAt,
+    })
+    return { data }
+  } catch (err) {
+    return { error: err instanceof Error ? err : new Error(String(err)) }
+  }
 }
 
 export async function removeUserSession(params: {
   userId: string
   sessionId: string
 }): Promise<{ error?: Error }> {
-  const { error } = await supabase
-    .from("user_sessions")
-    .delete()
-    .eq("user_id", params.userId)
-    .eq("session_id", params.sessionId)
-
-  if (error) return { error: new Error(error.message) }
-  return {}
+  try {
+    await unlinkSessionFromAccount(params.sessionId)
+    return {}
+  } catch (err) {
+    return { error: err instanceof Error ? err : new Error(String(err)) }
+  }
 }
 
+// Reads stay on the table: RLS only returns the caller's own rows.
 export async function getUserSessions(
   userId: string
 ): Promise<{ data?: UserSession[]; error?: Error }> {

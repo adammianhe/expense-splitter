@@ -31,24 +31,11 @@ export async function syncSessionsToAccount(userId: string): Promise<SyncResult>
     return { newlySynced: 0, alreadySynced, failed: 0, errors: [] }
   }
 
-  // Batch check: which sessions still exist in DB (avoids FK errors)
-  const { data: validSessions } = await supabase
-    .from("sessions")
-    .select("id")
-    .in("id", toSync.map((s) => s.sessionId))
-
-  const validIds = new Set(validSessions?.map((s) => s.id) ?? [])
-
   let newlySynced = 0
   let failed = 0
   const errors: string[] = []
 
   for (const session of toSync) {
-    if (!validIds.has(session.sessionId)) {
-      // Session deleted from DB — skip silently
-      continue
-    }
-
     const { error } = await addUserSession({
       userId,
       sessionId: session.sessionId,
@@ -57,7 +44,14 @@ export async function syncSessionsToAccount(userId: string): Promise<SyncResult>
       joinedAt: session.joinedAt,
     })
 
-    if (error) {
+    if (error && /session not found/i.test(error.message)) {
+      // Session deleted from DB: skip silently
+      continue
+    } else if (error && session.role === "owner" && /owner access/i.test(error.message)) {
+      // No owner token on this device yet: it links once the owner opens the
+      // session here and access is restored. Not an error worth a toast.
+      continue
+    } else if (error) {
       failed++
       errors.push(`${session.sessionName}: ${error.message}`)
     } else {

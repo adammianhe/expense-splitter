@@ -3,27 +3,26 @@
 import { useEffect, useRef } from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/hooks/useToast"
-import { supabase } from "@/lib/supabase"
+import { getMySessions } from "@/lib/api"
 import { syncSessionsToAccount } from "@/lib/syncSessionsToAccount"
 import { addUserSession } from "@/lib/userSessionsApi"
 import { addStoredSession } from "@/lib/sessionHistory"
 import { getRetryQueue, removeFromRetryQueue } from "@/lib/syncRetryQueue"
 import ToastContainer from "@/components/ui/ToastContainer"
 
-async function backfillLocalStorage(userId: string) {
-  const { data } = await supabase
-    .from("user_sessions")
-    .select("session_id, participant_id, role, joined_at, sessions(name)")
-    .eq("user_id", userId)
-
+// Sessions linked to the account but missing on this device get added to the
+// local history. Uses an RPC because the sessions table is no longer readable.
+async function backfillLocalStorage() {
+  const data = await getMySessions().catch(() => null)
   if (!data) return
 
-  for (const us of data as any[]) {
+  for (const us of data) {
+    if (!us.participant_id) continue
     addStoredSession({
       sessionId: us.session_id,
       participantId: us.participant_id,
       role: us.role,
-      sessionName: us.sessions?.name || "Session",
+      sessionName: us.session_name || "Session",
       joinedAt: us.joined_at,
     })
   }
@@ -77,7 +76,7 @@ export default function SyncManager() {
           showToast(`${result.failed} ${label} couldn't sync. Still saved locally.`, "warning")
           console.error("Sync errors:", result.errors)
         }
-        return backfillLocalStorage(user.id)
+        return backfillLocalStorage()
       })
       .catch((err) => {
         console.error("Sync failed:", err)
