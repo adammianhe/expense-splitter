@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "smoke:security": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/security-smoke.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",
