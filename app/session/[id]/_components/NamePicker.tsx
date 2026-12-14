@@ -15,7 +15,7 @@ type Props = {
   sessionId: string
   sessionName: string
   participants: Participant[]
-  onPicked: (participantId: string) => void
+  onPicked: (participantId: string) => void | Promise<void>
 }
 
 export default function NamePicker({ sessionId, sessionName, participants, onPicked }: Props) {

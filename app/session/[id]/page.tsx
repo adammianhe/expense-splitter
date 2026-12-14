@@ -176,7 +176,12 @@ const {
     sessionId={sessionId}
     sessionName={data.session.name}
     participants={data.participants}
-    onPicked={setParticipantId}
+    onPicked={async (id: string) => {
+      // A newly added name is not in the bundle yet: load it first, or the
+      // "participant was deleted" check below would clear the saved id.
+      if (!data.participants.some((p) => p.id === id)) await reload()
+      setParticipantId(id)
+    }}
   />
 ) : currentParticipant.is_owner ? (
   <>
