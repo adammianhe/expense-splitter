@@ -53,11 +53,11 @@ export function Tooltip({ content, children, position = "top" }: Props) {
     setShow(true)
   }
 
-  const translate = {
-    top: "translate(-50%, -100%)",
-    bottom: "translate(-50%, 0)",
-    left: "translate(-100%, -50%)",
-    right: "translate(0, -50%)",
+    const offset = {
+    top: { x: "-50%", y: "-100%" },
+    bottom: { x: "-50%", y: "0%" },
+    left: { x: "-100%", y: "-50%" },
+    right: { x: "0%", y: "-50%" },
   }[position]
 
   return (
@@ -82,7 +82,7 @@ export function Tooltip({ content, children, position = "top" }: Props) {
                   position: "fixed",
                   top: coords.top,
                   left: coords.left,
-                  transform: translate,
+                  offset,
                 }}
                 className="z-[100] pointer-events-none"
               >
