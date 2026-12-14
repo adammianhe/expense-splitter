@@ -15,6 +15,9 @@ async function errorFrom(res: Response): Promise<Error> {
   } catch {
     // fall through
   }
+  if (res.status === 429) {
+    return new Error("Too many uploads. Please wait a few minutes and try again.")
+  }
   return new Error(`Upload failed (${res.status})`)
 }
 

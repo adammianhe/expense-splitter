@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import * as api from "@/lib/api"
 import { ItemAssignment } from "@/types"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 // Claims (solo ticks and share groups) for one session. Data comes from the
 // session bundle; writes go through RPCs that enforce the quantity rules on
@@ -109,7 +111,7 @@ export function useItemAssignments(
       try {
         await api.setSoloQty(sessionId, participantId, itemId, target)
       } catch (err) {
-        alert("Error: " + (err instanceof Error ? err.message : String(err)))
+        toast.error(friendlyError(err))
       } finally {
         pendingWrites.current--
         await reload()
@@ -163,20 +165,39 @@ export function useItemAssignments(
     )
   }
 
+  // Accept, reject and remove are fired from buttons without a catch, so the
+  // error is shown here and not rethrown.
+  const withErrorToast = async (fn: () => Promise<unknown>, fallback: string) => {
+    try {
+      await withWrite(fn)
+    } catch (err) {
+      toast.error(friendlyError(err, fallback))
+    }
+  }
+
   const confirmShare = async (shareGroupId: string) => {
     if (!participantId) return
-    await withWrite(() => api.respondShare(sessionId, participantId, shareGroupId, true))
+    await withErrorToast(
+      () => api.respondShare(sessionId, participantId, shareGroupId, true),
+      "Could not accept the share. Please try again."
+    )
   }
 
   const rejectShare = async (shareGroupId: string) => {
     if (!participantId) return
-    await withWrite(() => api.respondShare(sessionId, participantId, shareGroupId, false))
+    await withErrorToast(
+      () => api.respondShare(sessionId, participantId, shareGroupId, false),
+      "Could not reject the share. Please try again."
+    )
   }
 
   // Remove an entire share group (only the creator can do this)
   const removeShare = async (shareGroupId: string) => {
     if (!participantId) return
-    await withWrite(() => api.removeShare(sessionId, participantId, shareGroupId))
+    await withErrorToast(
+      () => api.removeShare(sessionId, participantId, shareGroupId),
+      "Could not remove the share. Please try again."
+    )
   }
 
   return {

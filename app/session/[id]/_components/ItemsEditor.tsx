@@ -3,6 +3,8 @@
 import { useState } from "react"
 import { Item, Participant } from "@/types"
 import Button from "@/components/ui/Button"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   items: Item[]
@@ -57,12 +59,12 @@ export default function ItemsEditor({
 
   const handleAdd = async () => {
     if (!newName.trim() || !newPrice || !newQty) {
-      alert("Fill in name, qty, and price")
+      toast.error("Fill in the name, quantity and price.")
       return
     }
     const qty = parseInt(newQty)
     if (qty < 1) {
-      alert("Quantity must be at least 1")
+      toast.error("Quantity must be at least 1.")
       return
     }
     setProcessing(true)
@@ -75,7 +77,7 @@ export default function ItemsEditor({
       setNewMode("each")
       setAdding(false)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessing(false)
     }
@@ -91,12 +93,12 @@ export default function ItemsEditor({
 
   const handleSaveEdit = async (itemId: string) => {
     if (!editName.trim() || !editPrice || !editQty) {
-      alert("Fill in name, qty, and price")
+      toast.error("Fill in the name, quantity and price.")
       return
     }
     const qty = parseInt(editQty)
     if (qty < 1) {
-      alert("Quantity must be at least 1")
+      toast.error("Quantity must be at least 1.")
       return
     }
     setProcessing(true)
@@ -105,7 +107,7 @@ export default function ItemsEditor({
       await onUpdateItem(itemId, editName, pricePerItem, qty)
       setEditingId(null)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessing(false)
     }
@@ -131,7 +133,7 @@ export default function ItemsEditor({
     try {
       await onDeleteItem(item.id)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessing(false)
     }

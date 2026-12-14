@@ -10,6 +10,8 @@ import { addUserSession } from "@/lib/userSessionsApi"
 import { addToRetryQueue } from "@/lib/syncRetryQueue"
 import Button from "@/components/ui/Button"
 import posthog from "posthog-js"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   sessionId: string
@@ -76,7 +78,7 @@ export default function NamePicker({ sessionId, sessionName, participants, onPic
       const participant = await joinSession(sessionId, newName.trim())
       pickName(participant.id, false)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
       setLoading(false)
     }
   }

@@ -1,8 +1,10 @@
 {
-  "name": "Splitto — Split Bills, No Drama",
+  "id": "/",
+  "name": "Splitto - Split Bills, No Drama",
   "short_name": "Splitto",
   "description": "Split bills with friends fairly. No login, no install, just share a link.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#000000",
@@ -33,5 +35,9 @@
       "purpose": "maskable"
     }
   ],
-  "categories": ["finance", "social", "utilities"]
+  "categories": [
+    "finance",
+    "social",
+    "utilities"
+  ]
 }

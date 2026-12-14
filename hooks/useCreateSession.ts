@@ -15,6 +15,8 @@ import { addToRetryQueue } from "@/lib/syncRetryQueue"
 import { useToast } from "@/hooks/useToast"
 import { readCreateDraft, writeCreateDraft, clearCreateDraft } from "@/lib/createDraft"
 import posthog from "posthog-js"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 const EMPTY_ITEM: ItemForm = { name: "", price: "", quantity: "1", priceMode: "each" }
 
@@ -81,7 +83,7 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
   const createSession = async () => {
     const error = validate()
     if (error) {
-      alert(error)
+      toast.error(error)
       return
     }
 
@@ -155,7 +157,7 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
           .catch(queueRetry)
       }
 
-      // 3. Images. Upload failures are surfaced (alert) instead of failing
+      // 3. Images. Upload failures are surfaced (toast) instead of failing
       // the whole session: the owner can add them again from the dashboard.
       const uploadErrors: string[] = []
 
@@ -165,7 +167,7 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
           await api.setSessionQr(owner, url)
         } catch (e) {
           console.error("QR upload error:", e)
-          uploadErrors.push(`QR: ${e instanceof Error ? e.message : e}`)
+          uploadErrors.push(`QR: ${friendlyError(e, "upload failed")}`)
         }
       }
 
@@ -175,7 +177,7 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
           await api.addReceipt(owner, url, ownerParticipantId)
         } catch (e) {
           console.error("Receipt upload error:", e)
-          uploadErrors.push(`Receipt: ${e instanceof Error ? e.message : e}`)
+          uploadErrors.push(`Receipt: ${friendlyError(e, "upload failed")}`)
         }
       }
 
@@ -187,12 +189,16 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
           await api.addPaymentMethod(owner, url, label && label.trim() ? label.trim() : null)
         } catch (e) {
           console.error("Payment method upload error:", e)
-          uploadErrors.push(`${tag}: ${e instanceof Error ? e.message : e}`)
+          uploadErrors.push(`${tag}: ${friendlyError(e, "upload failed")}`)
         }
       }
 
       if (uploadErrors.length > 0) {
-        alert("Some images failed to save:\n" + uploadErrors.join("\n"))
+        toast.error("Some images failed to save", {
+          description:
+            uploadErrors.join("\n") + "\nYou can add them again from the session page.",
+          duration: 10000,
+        })
       }
 
       try {
@@ -218,7 +224,7 @@ if (items.some((i) => parseInt(i.quantity) < 1)) return "Quantity must be at lea
       clearCreateDraft()
       router.push(`/session/${sessionId}`)
     } catch (error) {
-      alert("Error: " + (error instanceof Error ? error.message : String(error)))
+      toast.error(friendlyError(error, "Could not create the session. Please try again."))
       setLoading(false)
     }
   }

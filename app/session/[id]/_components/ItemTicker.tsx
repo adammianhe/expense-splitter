@@ -11,6 +11,8 @@ import ReceiptManager from "./ReceiptManager"
 import ItemClaimCard from "./ItemClaimCard"
 import { AssignmentRow, getShareGroups, maxShareableQty, soloUnitsConsumedByShare } from "@/lib/billing"
 import { Clock, RotateCcw } from "lucide-react"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   receipts: import("@/types").Receipt[]
@@ -96,6 +98,7 @@ export default function ItemTicker({
     affected.forEach((pay) => {
       onCancelPayment(pay.id).catch((err) => {
         console.error("[CANCEL] Failed:", err)
+        toast.error(friendlyError(err, "Could not cancel the earlier payment. Please try again."))
       })
     })
   }
@@ -106,6 +109,7 @@ export default function ItemTicker({
       .forEach((pay) => {
         onCancelPayment(pay.id).catch((err) => {
           console.error("[CANCEL] Failed:", err)
+          toast.error(friendlyError(err, "Could not cancel the earlier payment. Please try again."))
         })
       })
   }
@@ -232,7 +236,7 @@ export default function ItemTicker({
         if (mySolo(id) > myPaidQty(id)) await onSetSolo(id, myPaidQty(id))
       }
     } catch (err: unknown) {
-      alert("Error: " + (err instanceof Error ? err.message : String(err)))
+      toast.error(friendlyError(err))
     } finally {
       setResetting(false)
     }

@@ -17,9 +17,12 @@
 /.next/
 /out/
 
-# next-pwa generated files
+# service worker generated at build time by Serwist (app/sw.ts)
 **/public/sw.js
 **/public/sw.js.map
+**/public/swe-worker-*.js
+**/public/swe-worker-*.js.map
+# old next-pwa output, in case it is still on disk
 **/public/workbox-*.js
 **/public/workbox-*.js.map
 **/public/fallback-*.js

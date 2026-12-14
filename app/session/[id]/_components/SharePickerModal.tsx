@@ -4,6 +4,8 @@ import { useState } from "react"
 import { Participant, Item } from "@/types"
 import Button from "@/components/ui/Button"
 import { formatSen, splitShareCost, toSen } from "@/lib/billing"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   item: Item
@@ -43,7 +45,7 @@ export default function SharePickerModal({
   const handleConfirm = async () => {
     if (quantity < 1 || quantity > maxQty) return
     if (taggedIds.size === 0) {
-      alert("Tag at least one person to share with")
+      toast.error("Tag at least one person to share with.")
       return
     }
     setLoading(true)
@@ -51,7 +53,7 @@ export default function SharePickerModal({
       await onConfirm(quantity, Array.from(taggedIds))
       onClose()
     } catch (err: unknown) {
-      alert("Error: " + (err instanceof Error ? err.message : String(err)))
+      toast.error(friendlyError(err))
       setLoading(false)
     }
   }

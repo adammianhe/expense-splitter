@@ -3,6 +3,8 @@
 import { useState, useRef } from "react"
 import { PaymentMethod } from "@/types"
 import { QrCode, Camera, Pencil, Check } from "lucide-react"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   paymentMethods: PaymentMethod[]
@@ -33,7 +35,7 @@ export default function PaymentMethodsManager({
     try {
       await onUpload(file)
     } catch (err: any) {
-      alert("Upload error: " + err.message)
+      toast.error(friendlyError(err, "Upload failed. Please try again."))
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
@@ -45,7 +47,7 @@ export default function PaymentMethodsManager({
     try {
       await onDelete(method)
     } catch (err: any) {
-      alert("Delete error: " + err.message)
+      toast.error(friendlyError(err, "Could not delete. Please try again."))
     }
   }
 
@@ -58,7 +60,7 @@ export default function PaymentMethodsManager({
     try {
       await onUpdateLabel(id, editLabel)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setEditingId(null)
       setEditLabel("")

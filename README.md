@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Live Demo** | https://expense-splitter-three-blush.vercel.app/ |
+| **Live App** | https://splitto-adam.vercel.app/ |
 | **GitHub** | https://github.com/adammianhe/expense-splitter |
 | **Demo Video** | https://youtu.be/O1PTi6wmoHk |
 | **Challenge** | Shortcut Asia Internship Challenge 2026 |
@@ -68,7 +68,7 @@ Splitto is a no-login Progressive Web App built for exactly this scenario. An ow
 | **Styling** | Tailwind CSS |
 | **Backend / DB** | Supabase (PostgreSQL + Realtime + Storage) |
 | **Icons** | lucide-react |
-| **PWA** | next-pwa with service worker |
+| **PWA** | Serwist (`@serwist/next`) service worker |
 | **Hosting** | Vercel (Hobby tier) |
 | **Fonts** | SF Pro (iOS system) + Inter (Android/Windows via Google Fonts) |
 
@@ -279,7 +279,7 @@ First version: tracked "did this person pay for this item" (boolean). Problem: w
 iOS dark mode caused white-on-white text in inputs. Fixed with explicit `text-gray-900 bg-white` Tailwind classes + global CSS overrides. Set `font-size: 16px` on all inputs to prevent iOS zoom-on-focus.
 
 ### 4. PWA on Next.js 16
-`next-pwa` expects webpack. Next.js 16 defaults to Turbopack. Build failed with a cryptic service worker error. Fix: added `--webpack` flag to the build script. Dev still uses Turbopack for hot reload speed.
+`next-pwa` expects webpack. Next.js 16 defaults to Turbopack. Build failed with a cryptic service worker error. Fix: added `--webpack` flag to the build script. Dev still uses Turbopack for hot reload speed. `next-pwa` was later replaced by Serwist (`@serwist/next`), which is also a webpack plugin, so the flag stays.
 
 ### 5. Asymmetric Locking Edge Cases
 Started simple: "if paid, lock for everyone." Then discovered: owner locked from his own confirmed items broke flows. Then discovered: fully-claimed items shouldn't lock if there's still quantity remaining. Final rule: "lock only if a non-owner paid AND the item is fully claimed." Required understanding the product logic, not just the code.
@@ -304,26 +304,37 @@ cd expense-splitter
 npm install
 ```
 
-Create `.env.local` in the project root:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-```
+Copy `.env.example` to `.env.local` and fill in the values (see the table below).
 
 ```bash
-# 3. Run SQL migrations
-#    Open your Supabase project → SQL Editor
-#    Run the migration files from /supabase/migrations/ in order
+# 3. Set up the database
+#    Follow supabase/README.md (migration order, rollout steps, local stack)
 
-# 4. Start development server (Turbopack)
+# 4. Start development server (Turbopack, service worker off)
 npm run dev
 
-# Production build (webpack — required for PWA)
+# Production build (webpack, needed for the Serwist service worker)
 npm run build
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+### Environment variables
+
+Names only. Never commit real values; `.env.local` is git-ignored.
+
+| Name | Where | Needed for |
+|------|-------|-----------|
+| `NEXT_PUBLIC_SUPABASE_URL` | browser + server | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | browser + server | Supabase anon key |
+| `SUPABASE_SERVICE_ROLE_KEY` | server only | `/api/upload` (owner check, signed upload URLs). Never prefix with `NEXT_PUBLIC_` |
+| `CRON_SECRET` | server only | Protects `/api/cron/cleanup`, the weekly cleanup of orphaned uploads (see `vercel.json`) |
+| `NEXT_PUBLIC_POSTHOG_KEY` | browser | Analytics (optional) |
+| `NEXT_PUBLIC_POSTHOG_HOST` | browser | Analytics (optional) |
+
+### Database
+
+The schema, security migrations and the hosted rollout checklist are in [`supabase/README.md`](supabase/README.md).
 
 ---
 

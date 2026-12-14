@@ -6,6 +6,8 @@ import { AuthProvider } from "@/contexts/AuthContext"
 import SyncManager from "@/components/SyncManager"
 import PostHogProvider from "@/providers/PostHogProvider"
 import ErrorBoundary from "@/components/ErrorBoundary"
+import AppToaster from "@/components/AppToaster"
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site"
 
 const inter = Inter({
   subsets: ["latin"],
@@ -23,15 +25,25 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const SITE_TITLE = `${SITE_NAME} - Split Bills, No Drama`
+
 export const metadata: Metadata = {
-  title: "Splitto - Split Bills, No Drama",
-  description: "Split bills with friends fairly. No install, just share a link.",
-  applicationName: "Splitto",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Splitto",
+    title: SITE_NAME,
   },
   icons: {
     icon: [
@@ -72,6 +84,7 @@ export default function RootLayout({
           </AuthProvider>
         </ErrorBoundary>
       </PostHogProvider>
+      <AppToaster />
     </body>
   </html>
 );

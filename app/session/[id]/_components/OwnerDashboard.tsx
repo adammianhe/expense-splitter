@@ -21,6 +21,8 @@ import { SessionSummary } from "@/hooks/useSessionBills"
 import { Link2, Banknote, Bell, Check, PartyPopper } from "lucide-react"
 import Spinner from "@/components/ui/Spinner"
 import posthog from "posthog-js"
+import { toast } from "sonner"
+import { friendlyError } from "@/lib/errors"
 
 type Props = {
   receipts: import("@/types").Receipt[]
@@ -177,7 +179,7 @@ export default function OwnerDashboard({
         myBill.unpaidShareGroupIds
       )
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setConfirming(false)
     }
@@ -218,7 +220,7 @@ export default function OwnerDashboard({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch (e) {
-      alert(`Copy this link:\n\n${url}`)
+      toast("Copy this link", { description: url, duration: 15000 })
     } finally {
       document.body.removeChild(textarea)
     }
@@ -230,7 +232,7 @@ export default function OwnerDashboard({
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(message)
-        alert("Message copied! Paste it in WhatsApp.")
+        toast.success("Message copied. Paste it in WhatsApp.")
         return
       }
     } catch (e) {}
@@ -242,9 +244,9 @@ export default function OwnerDashboard({
     textarea.select()
     try {
       document.execCommand("copy")
-      alert("Message copied! Paste it in WhatsApp.")
+      toast.success("Message copied. Paste it in WhatsApp.")
     } catch (e) {
-      alert(`Copy this message:\n\n${message}`)
+      toast("Copy this message", { description: message, duration: 15000 })
     } finally {
       document.body.removeChild(textarea)
     }
@@ -267,7 +269,7 @@ export default function OwnerDashboard({
         bill.unpaidShareGroupIds
       )
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingId(null)
     }
@@ -288,7 +290,7 @@ export default function OwnerDashboard({
         // best effort
       }
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingId(null)
     }
@@ -300,7 +302,7 @@ export default function OwnerDashboard({
     try {
       await onUnverify(paymentId)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingId(null)
     }
@@ -315,7 +317,7 @@ export default function OwnerDashboard({
     try {
       await onUnverify(paymentId)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingId(null)
     }
@@ -329,7 +331,7 @@ export default function OwnerDashboard({
       setNewParticipantName("")
       setAddingParticipant(false)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingParticipant(false)
     }
@@ -341,7 +343,7 @@ export default function OwnerDashboard({
     try {
       await onDeleteParticipant(p.id)
     } catch (err: any) {
-      alert("Error: " + err.message)
+      toast.error(friendlyError(err))
     } finally {
       setProcessingId(null)
     }
