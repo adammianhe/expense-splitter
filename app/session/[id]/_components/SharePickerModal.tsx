@@ -3,11 +3,16 @@
 import { useState } from "react"
 import { Participant, Item } from "@/types"
 import Button from "@/components/ui/Button"
+import { formatSen, splitShareCost, toSen } from "@/lib/billing"
 
 type Props = {
   item: Item
   currentParticipantId: string
   participants: Participant[]
+  /** Most units that can go into this share (unclaimed + your own unpaid tick). */
+  maxQty: number
+  /** How many of maxQty come from your own tick; shown so you know it moves. */
+  fromSolo: number
   onConfirm: (quantity: number, taggedIds: string[]) => Promise<void>
   onClose: () => void
 }
@@ -16,10 +21,12 @@ export default function SharePickerModal({
   item,
   currentParticipantId,
   participants,
+  maxQty,
+  fromSolo,
   onConfirm,
   onClose,
 }: Props) {
-  const [quantity, setQuantity] = useState(1)
+  const [quantity, setQuantity] = useState(Math.max(1, Math.min(fromSolo || 1, maxQty)))
   const [taggedIds, setTaggedIds] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(false)
 
@@ -34,6 +41,7 @@ export default function SharePickerModal({
   }
 
   const handleConfirm = async () => {
+    if (quantity < 1 || quantity > maxQty) return
     if (taggedIds.size === 0) {
       alert("Tag at least one person to share with")
       return
@@ -42,15 +50,15 @@ export default function SharePickerModal({
     try {
       await onConfirm(quantity, Array.from(taggedIds))
       onClose()
-    } catch (err: any) {
-      alert("Error: " + err.message)
+    } catch (err: unknown) {
+      alert("Error: " + (err instanceof Error ? err.message : String(err)))
       setLoading(false)
     }
   }
 
-  // Preview: how much each person pays
-  const totalCost = quantity * Number(item.price)
-  const sharePerPerson = totalCost / (taggedIds.size + 1) // +1 for self
+  // Preview: exact sen split. Whoever creates the share absorbs any leftover sen.
+  const totalCostSen = quantity * toSen(item.price)
+  const split = splitShareCost(totalCostSen, taggedIds.size + 1) // +1 for self
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50 p-4">
@@ -89,16 +97,22 @@ export default function SharePickerModal({
             </button>
             <span className="font-bold text-xl w-8 text-center">{quantity}</span>
             <button
-              onClick={() => setQuantity(Math.min(item.quantity, quantity + 1))}
+              onClick={() => setQuantity(Math.min(maxQty, quantity + 1))}
               className="w-9 h-9 rounded-full bg-gray-100 text-gray-700 font-bold text-lg disabled:opacity-30"
-              disabled={quantity >= item.quantity}
+              disabled={quantity >= maxQty}
             >
               +
             </button>
             <span className="text-xs text-gray-500 ml-2">
-              (max {item.quantity})
+              (max {maxQty})
             </span>
           </div>
+          {fromSolo > 0 && (
+            <p className="text-xs text-gray-500 mt-2">
+              Uses your own tick first if needed. Units you share move out of
+              your solo count.
+            </p>
+          )}
         </div>
 
         {/* Participant picker */}
@@ -139,11 +153,22 @@ export default function SharePickerModal({
             <div className="text-blue-900 font-medium">Preview</div>
             <div className="text-blue-700 mt-1">
               {quantity} × RM {Number(item.price).toFixed(2)} = RM{" "}
-              {totalCost.toFixed(2)} split among {taggedIds.size + 1} people
+              {formatSen(totalCostSen)} split among {taggedIds.size + 1} people
             </div>
-            <div className="text-blue-900 font-semibold mt-1">
-              Each pays: RM {sharePerPerson.toFixed(2)}
-            </div>
+            {split.remainderSen === 0 ? (
+              <div className="text-blue-900 font-semibold mt-1">
+                Each pays: RM {formatSen(split.baseSen)}
+              </div>
+            ) : (
+              <div className="text-blue-900 font-semibold mt-1">
+                You pay RM {formatSen(split.creatorSen)}, others RM{" "}
+                {formatSen(split.baseSen)} each
+                <div className="text-xs font-normal text-blue-700 mt-0.5">
+                  It doesn&apos;t divide evenly, so you cover the extra{" "}
+                  {split.remainderSen} sen as the one sharing.
+                </div>
+              </div>
+            )}
           </div>
         )}
 

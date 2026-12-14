@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
 import { getStoredSessions, StoredSession } from "@/lib/sessionHistory"
-import { resolveCharges, computeChargeLines, calculateBillWithCharges } from "@/lib/utils"
-import { Session, Item, SessionCharge } from "@/types"
+import { computeSessionBills, fromSen } from "@/lib/billing"
+import { Session, Item, SessionCharge, Participant, Payment } from "@/types"
 import { useAuth } from "@/contexts/AuthContext"
 import { useUserSessions } from "@/hooks/useUserSessions"
 
@@ -21,67 +21,6 @@ export type SessionHistoryItem = {
   totalAmount: number
   isStale: boolean
   fetchError: boolean
-}
-
-function calcTotalSessionSubtotal(items: Item[], allAssignments: any[]): number {
-  return items.reduce((sum, item) => {
-    const soloTotal = allAssignments
-      .filter(
-        (a) =>
-          a.item_id === item.id &&
-          a.share_group_id === null &&
-          a.status === "confirmed"
-      )
-      .reduce((s: number, a: any) => s + Number(a.quantity), 0)
-
-    const shareGroupIds = new Set(
-      allAssignments
-        .filter((a) => a.item_id === item.id && a.share_group_id !== null)
-        .map((a) => a.share_group_id)
-    )
-    let shareTotal = 0
-    for (const groupId of shareGroupIds) {
-      const members = allAssignments.filter((a) => a.share_group_id === groupId)
-      if (members.some((m: any) => m.status !== "rejected")) {
-        shareTotal += Number(members[0].quantity)
-      }
-    }
-    const effective = Math.min(soloTotal + shareTotal, item.quantity)
-    return sum + Number(item.price) * effective
-  }, 0)
-}
-
-function calcParticipantSubtotal(
-  participantId: string,
-  items: Item[],
-  allAssignments: any[]
-): number {
-  return items.reduce((sum, item) => {
-    const solo = allAssignments.find(
-      (a) =>
-        a.item_id === item.id &&
-        a.participant_id === participantId &&
-        a.share_group_id === null &&
-        a.status !== "rejected"
-    )
-    let total = solo ? Number(solo.quantity) * Number(item.price) : 0
-
-    const myShares = allAssignments.filter(
-      (a) =>
-        a.item_id === item.id &&
-        a.participant_id === participantId &&
-        a.share_group_id !== null
-    )
-    for (const share of myShares) {
-      const group = allAssignments.filter(
-        (a) => a.share_group_id === share.share_group_id
-      )
-      if (group.every((m: any) => m.status === "confirmed")) {
-        total += (Number(share.quantity) * Number(item.price)) / group.length
-      }
-    }
-    return sum + total
-  }, 0)
 }
 
 function cachedErrorItem(stored: StoredSession): SessionHistoryItem {
@@ -118,7 +57,7 @@ async function fetchOne(stored: StoredSession): Promise<SessionHistoryItem> {
   }
 
   try {
-    const [sessionRes, itemsRes, chargesRes, assignmentsRes, paymentsRes] =
+    const [sessionRes, itemsRes, chargesRes, assignmentsRes, paymentsRes, participantsRes] =
       await Promise.all([
         supabase
           .from("sessions")
@@ -142,6 +81,10 @@ async function fetchOne(stored: StoredSession): Promise<SessionHistoryItem> {
           .from("payments")
           .select("*")
           .eq("session_id", stored.sessionId),
+        supabase
+          .from("participants")
+          .select("*")
+          .eq("session_id", stored.sessionId),
       ])
 
     // Network / auth error on the primary session query
@@ -155,90 +98,56 @@ async function fetchOne(stored: StoredSession): Promise<SessionHistoryItem> {
     const items = (itemsRes.data || []) as Item[]
     const charges = (chargesRes.data || []) as SessionCharge[]
     const allAssignments = assignmentsRes.data || []
-    const payments = paymentsRes.data || []
+    const payments = (paymentsRes.data || []) as Payment[]
+    const participants = (participantsRes.data || []) as Participant[]
 
-    const appliedCharges = resolveCharges(session, charges)
+    // Same engine as the session page, so the list and the page never
+    // disagree. "Settled" is computed live (bug #7), never read from
+    // sessions.status.
+    const result = computeSessionBills({
+      session,
+      participants,
+      items,
+      assignments: allAssignments,
+      payments,
+      charges,
+    })
 
-    const itemsTotal = items.reduce(
-      (s, item) => s + Number(item.price) * Number(item.quantity),
-      0
-    )
-    const summaryLines = computeChargeLines(itemsTotal, itemsTotal, appliedCharges)
-    const totalBill =
-      itemsTotal + summaryLines.reduce((s, l) => s + l.amount, 0)
-
-    // Multi-record model: a participant may have many payment rows across
-    // rounds. Any still-"claimed" (unverified-by-owner) row means the
-    // session isn't fully settled yet, even if verified sums cover the bill.
-    const hasAnyPendingPayment = payments.some((p: any) => p.status === "claimed")
+    const base = {
+      sessionId: stored.sessionId,
+      participantId: stored.participantId,
+      sessionName: session.name,
+      joinedAt: stored.joinedAt,
+      lastVisitedAt: stored.lastVisitedAt || stored.joinedAt,
+      createdAt: session.created_at,
+      isStale: false,
+      fetchError: false,
+    }
 
     if (stored.role === "owner") {
-      const totalVerified = payments
-        .filter((p: any) => p.status === "verified")
-        .reduce((s: number, p: any) => s + Number(p.amount_paid), 0)
-      const outstanding = Math.max(0, totalBill - totalVerified)
-      const settled =
-        (session.status === "settled" || outstanding === 0) && !hasAnyPendingPayment
       return {
-        sessionId: stored.sessionId,
-        participantId: stored.participantId,
-        sessionName: session.name,
+        ...base,
         role: "owner",
-        joinedAt: stored.joinedAt,
-        lastVisitedAt: stored.lastVisitedAt || stored.joinedAt,
-        createdAt: session.created_at,
-        status: settled ? "settled" : "pending",
-        outstandingAmount: outstanding,
-        totalAmount: totalBill,
-        isStale: false,
-        fetchError: false,
+        status: result.settled ? "settled" : "pending",
+        outstandingAmount: fromSen(Math.max(0, result.totalBillSen - result.collectedSen)),
+        totalAmount: fromSen(result.totalBillSen),
       }
-    } else {
-      const totalSessionSubtotal = calcTotalSessionSubtotal(items, allAssignments)
-      const mySubtotal = calcParticipantSubtotal(
-        stored.participantId,
-        items,
-        allAssignments
-      )
-      const myBill = calculateBillWithCharges(
-        mySubtotal,
-        totalSessionSubtotal,
-        appliedCharges
-      )
-      const myPayments = payments.filter(
-        (p: any) => p.participant_id === stored.participantId
-      )
-      const myVerified = myPayments
-        .filter((p: any) => p.status === "verified")
-        .reduce((s: number, p: any) => s + Number(p.amount_paid), 0)
-      const myPending = myPayments
-        .filter((p: any) => p.status === "claimed")
-        .reduce((s: number, p: any) => s + Number(p.amount_paid), 0)
-      const outstanding = Math.max(0, myBill.total - myVerified - myPending)
+    }
 
-      let status: "settled" | "pending" | "active"
-      if (outstanding > 0 || myPending > 0) {
-        status = "pending"
-      } else if (myVerified > 0) {
-        status = "settled"
-      } else {
-        status = "active"
-      }
+    const mine = result.bills.find((b) => b.participant.id === stored.participantId)
+    if (!mine) return staleResult
+    const owedSen = Math.max(mine.amountOwedSen, mine.unpaid.totalSen)
+    let status: "settled" | "pending" | "active"
+    if (owedSen > 0 || mine.totals.pendingSen > 0) status = "pending"
+    else if (mine.totals.verifiedSen > 0) status = "settled"
+    else status = "active"
 
-      return {
-        sessionId: stored.sessionId,
-        participantId: stored.participantId,
-        sessionName: session.name,
-        role: "friend",
-        joinedAt: stored.joinedAt,
-        lastVisitedAt: stored.lastVisitedAt || stored.joinedAt,
-        createdAt: session.created_at,
-        status,
-        outstandingAmount: outstanding,
-        totalAmount: myBill.total,
-        isStale: false,
-        fetchError: false,
-      }
+    return {
+      ...base,
+      role: "friend",
+      status,
+      outstandingAmount: fromSen(owedSen),
+      totalAmount: fromSen(mine.bill.totalSen),
     }
   } catch {
     return cachedErrorItem(stored)
