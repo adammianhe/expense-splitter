@@ -125,6 +125,12 @@ export default function PrivacyPage() {
           automatic expiry today, and there is no delete button for a whole
           bill yet.
         </p>
+        <p>
+          Once a week an automatic job removes uploaded receipt photos and QR
+          images whose bill no longer exists in our database (for example
+          after we deleted a bill on request). It does not delete bills, and
+          it does not touch images that belong to a bill that still exists.
+        </p>
       </section>
 
       <section>
