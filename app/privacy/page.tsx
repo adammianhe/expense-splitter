@@ -136,7 +136,7 @@ export default function PrivacyPage() {
       <section>
         <h2>Asking for deletion or a copy</h2>
         <p>
-          Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with the
+          Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>{" "}with the
           bill link (or the email address of your account) and tell us what you
           want removed. We may ask you to show that you are part of that bill,
           for example by sending the request from the owner&apos;s signed-in
