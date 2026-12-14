@@ -82,7 +82,7 @@ export function Tooltip({ content, children, position = "top" }: Props) {
                   position: "fixed",
                   top: coords.top,
                   left: coords.left,
-                  offset,
+                  ...offset,
                 }}
                 className="z-[100] pointer-events-none"
               >
