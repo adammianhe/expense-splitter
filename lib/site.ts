@@ -1,7 +1,7 @@
 // Site-wide constants. Replace CONTACT_EMAIL before launch: it is the only
 // place the contact address lives.
 export const SITE_NAME = "Splitto"
-export const SITE_URL = "https://splitto-adam.vercel.app"
+export const SITE_URL = "https://splitto.adammianhe.com"
 export const SITE_DESCRIPTION =
   "Split bills with friends fairly. No install, just share a link."
 export const CONTACT_EMAIL = "adammianhe@gmail.com"
