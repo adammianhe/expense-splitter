@@ -757,13 +757,15 @@ begin
       raise exception 'Name already exists in the list' using errcode = '23505';
     end if;
     v_seen := v_seen || lower(v_pname);
+    -- clock_timestamp(), not now(): rows made in one transaction would
+    -- otherwise share a created_at and lose the order they were typed in.
     if v_ord = 1 then
-      insert into public.participants (session_id, name, is_owner)
-      values (v_session_id, v_pname, true)
+      insert into public.participants (session_id, name, is_owner, created_at, updated_at)
+      values (v_session_id, v_pname, true, clock_timestamp(), clock_timestamp())
       returning id into v_owner_id;
     else
-      insert into public.participants (session_id, name, is_owner)
-      values (v_session_id, v_pname, false);
+      insert into public.participants (session_id, name, is_owner, created_at, updated_at)
+      values (v_session_id, v_pname, false, clock_timestamp(), clock_timestamp());
     end if;
   end loop;
 
@@ -790,8 +792,8 @@ begin
     if v_qty < 1 or v_qty > 1000 then
       raise exception 'Quantity must be between 1 and 1000';
     end if;
-    insert into public.items (session_id, name, price, quantity)
-    values (v_session_id, v_iname, round(v_price, 2), v_qty);
+    insert into public.items (session_id, name, price, quantity, created_at, updated_at)
+    values (v_session_id, v_iname, round(v_price, 2), v_qty, clock_timestamp(), clock_timestamp());
   end loop;
 
   for v_el, v_ord in select e, o from jsonb_array_elements(v_charges) with ordinality as t(e, o) loop
