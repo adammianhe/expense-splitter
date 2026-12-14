@@ -63,8 +63,6 @@ export default function SyncManager() {
     if (lastSyncedUserIdRef.current === user.id) return
     lastSyncedUserIdRef.current = user.id
 
-    showToast("Syncing your sessions...", "info")
-
     syncSessionsToAccount(user.id)
       .then((result) => {
         if (result.newlySynced > 0) {
