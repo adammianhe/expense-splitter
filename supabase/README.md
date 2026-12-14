@@ -25,7 +25,7 @@ Do these in order. Each step says how to check it worked.
    - Check: the Table editor shows `session_secrets`; Database > Functions lists
      `get_session_bundle`, `create_session` and the rest.
    - Date note: sessions made by the old app before **2026-12-21 00:00 UTC**
-     can claim an owner token until **2027-01-04**. If you run this step
+     can claim an owner token until **2026-12-28**. If you run this step
      after 2026-12-21, first change the date in `private.legacy_cutoff()` near
      the top of the file to the day you will merge PR 2.
 3. **Add `SUPABASE_SERVICE_ROLE_KEY` to Vercel** for **Production and

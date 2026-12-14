@@ -38,7 +38,7 @@ create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
 
 -- Sessions created before this cutoff by the old app have no owner token.
--- claim_legacy_owner can mint one for them until cutoff + 14 days.
+-- claim_legacy_owner can mint one for them until cutoff + 7 days.
 -- The cutoff is a week after this migration was written, to leave time for
 -- the rollout. If migration 2 runs later than this date, move it forward.
 create or replace function private.legacy_cutoff()
@@ -580,7 +580,7 @@ as $$
 declare
   v_token text;
 begin
-  if now() > private.legacy_cutoff() + interval '14 days' then
+  if now() > private.legacy_cutoff() + interval '7 days' then
     return null;
   end if;
   if not exists (
