@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { AlertCircle, Eye, EyeOff, Lightbulb, Loader2, Mail } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 import { useAuth } from "@/contexts/AuthContext"
+import GoogleSignIn from "@/components/GoogleSignIn"
 
 type Props = {
   onClose: () => void
@@ -268,6 +269,19 @@ export default function SignInModal({ onClose, onSuccess }: Props) {
     // On success, browser redirects to Google — stay in loading state.
   }
 
+  // Google's own button (Identity Services). Falls back to the redirect
+  // button above when the client id is missing or Google's script fails.
+  const googleSignIn = (
+    <GoogleSignIn
+      fallback={<GoogleButton onClick={handleGoogleSignIn} loading={googleLoading} />}
+      onSignedIn={() => {
+        onSuccess?.("Signed in successfully")
+        onClose()
+      }}
+      onError={(message) => setErrorMsg(normalizeError(message))}
+    />
+  )
+
   const handleMagicLink = async () => {
     if (!emailValid) return
     setSubmitting(true)
@@ -343,7 +357,7 @@ export default function SignInModal({ onClose, onSuccess }: Props) {
                 <CloseButton onClose={onClose} />
               </div>
 
-              <GoogleButton onClick={handleGoogleSignIn} loading={googleLoading} />
+              {googleSignIn}
               <OrDivider />
 
               <EmailInput email={email} setEmail={setEmail} emailError={emailError} submitting={submitting} inputRef={inputRef} autoFocus />
@@ -408,7 +422,7 @@ export default function SignInModal({ onClose, onSuccess }: Props) {
                 <CloseButton onClose={onClose} />
               </div>
 
-              <GoogleButton onClick={handleGoogleSignIn} loading={googleLoading} />
+              {googleSignIn}
               <OrDivider />
 
               <EmailInput email={email} setEmail={setEmail} emailError={emailError} submitting={submitting} inputRef={inputRef} autoFocus />
